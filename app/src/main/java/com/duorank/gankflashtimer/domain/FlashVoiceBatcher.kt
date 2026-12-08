@@ -2,7 +2,8 @@ package com.duorank.gankflashtimer.domain
 
 enum class FlashVoiceType {
     SOON_30S,
-    UP
+    UP,
+    ULT_UP
 }
 
 data class FlashVoiceEvent(
@@ -26,13 +27,18 @@ object FlashVoiceBatcher {
         return when (type) {
             FlashVoiceType.SOON_30S -> "$joined 플 30초 남았습니다."
             FlashVoiceType.UP -> "$joined 플 돌았습니다."
+            FlashVoiceType.ULT_UP -> "$joined 궁 돌았습니다."
         }
     }
 
     fun buildCacheKey(roles: List<EnemyRole>, type: FlashVoiceType): String {
         val ordered = EnemyRole.entries.filter { it in roles }
         val suffix = ordered.joinToString("_") { it.label.lowercase() }
-        val prefix = if (type == FlashVoiceType.SOON_30S) "flash_30s" else "flash_up"
+        val prefix = when (type) {
+            FlashVoiceType.SOON_30S -> "flash_30s"
+            FlashVoiceType.UP -> "flash_up"
+            FlashVoiceType.ULT_UP -> "ult_up"
+        }
         return "${prefix}_$suffix"
     }
 
@@ -150,5 +156,54 @@ object FlashVoiceBatcher {
             )
         }
         return out
+    }
+
+    fun evaluateUltUp(
+        enemies: List<EnemySlot>,
+        remainingUltByRole: Map<EnemyRole, Int>,
+        announcedUltUpEventIds: MutableMap<EnemyRole, Long>
+    ): FlashVoiceEvent? {
+        val activeSlots = enemies.filter { it.isUltOnCooldown && it.ultEventId > 0L }
+        val dueUp = activeSlots.filter { slot ->
+            val rem = remainingUltByRole[slot.role] ?: Int.MAX_VALUE
+            rem <= 0 && announcedUltUpEventIds[slot.role] != slot.ultEventId
+        }
+        if (dueUp.isEmpty()) return null
+        val coalescedUp = activeSlots.filter { slot ->
+            val rem = remainingUltByRole[slot.role] ?: Int.MAX_VALUE
+            rem in 0..COALESCE_UP_WINDOW_SEC && announcedUltUpEventIds[slot.role] != slot.ultEventId
+        }
+        val roles = EnemyRole.entries.filter { r -> coalescedUp.any { it.role == r } }
+        for (slot in coalescedUp) {
+            announcedUltUpEventIds[slot.role] = slot.ultEventId
+        }
+        return FlashVoiceEvent(
+            roles = roles,
+            type = FlashVoiceType.ULT_UP,
+            textKo = buildFlashText(roles, FlashVoiceType.ULT_UP),
+            cacheKey = buildCacheKey(roles, FlashVoiceType.ULT_UP)
+        )
+    }
+
+    fun upcomingUltToPrefetch(
+        enemies: List<EnemySlot>,
+        remainingUltByRole: Map<EnemyRole, Int>,
+        announcedUltUpEventIds: Map<EnemyRole, Long>
+    ): FlashVoiceEvent? {
+        val activeSlots = enemies.filter { it.isUltOnCooldown && it.ultEventId > 0L }
+        val nearUp = activeSlots.filter { slot ->
+            val rem = remainingUltByRole[slot.role] ?: Int.MAX_VALUE
+            rem in 5..16 && announcedUltUpEventIds[slot.role] != slot.ultEventId
+        }
+        if (nearUp.isEmpty()) return null
+        val minRem = nearUp.minOf { remainingUltByRole[it.role] ?: 999 }
+        val batch = nearUp.filter { (remainingUltByRole[it.role] ?: 999) <= minRem + COALESCE_UP_WINDOW_SEC }
+        val roles = EnemyRole.entries.filter { r -> batch.any { it.role == r } }
+        return FlashVoiceEvent(
+            roles = roles,
+            type = FlashVoiceType.ULT_UP,
+            textKo = buildFlashText(roles, FlashVoiceType.ULT_UP),
+            cacheKey = buildCacheKey(roles, FlashVoiceType.ULT_UP)
+        )
     }
 }

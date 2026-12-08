@@ -14,6 +14,8 @@ object HextechColors {
 
     val HextechGold = Color(0xFFC8AA6E)
     val FlashGold = Color(0xFFFFD84D)
+    val UltViolet = Color(0xFFC084FC)
+    val UltVioletDeep = Color(0xFF7E22CE)
     val CosmicCyan = Color(0xFF38BDF8)
     val LucidityBlue = Color(0xFF60A5FA)
 

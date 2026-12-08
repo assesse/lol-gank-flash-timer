@@ -124,7 +124,7 @@ data class MainUiState(
     val shouldKeepScreenOn: Boolean
         get() = screen == AppScreen.IN_GAME ||
             isGameClockRunning ||
-            enemies.any { it.isFlashOnCooldown }
+            enemies.any { it.isFlashOnCooldown || it.isUltOnCooldown }
 
     val lookupRiotId: String?
         get() = settings.myRiotId.takeIf { it.isNotBlank() }
@@ -152,8 +152,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val firedMilestones = mutableSetOf<ClearMilestone>()
     private val announced30sEventIds = mutableMapOf<EnemyRole, Long>()
     private val announcedUpEventIds = mutableMapOf<EnemyRole, Long>()
+    private val announcedUltUpEventIds = mutableMapOf<EnemyRole, Long>()
     private val prefetchingKeys = mutableSetOf<String>()
     private var nextFlashEventId: Long = 1L
+    private var nextUltEventId: Long = 1L
     private val lastVoiceTriggerAtMs = mutableMapOf<Pair<EnemyRole, VoiceAction>, Long>()
     private var voiceFeedbackSetAtMs: Long = 0L
     private var inFlightVoiceAnalyses: Int = 0
@@ -219,6 +221,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
+                // Compute remaining Ult seconds BEFORE clearing expired timers so coalesced ULT_UP announcements fire cleanly
+                val remainingUltByRole = mutableMapOf<EnemyRole, Int>()
+                for (slot in current.enemies) {
+                    if (slot.isUltOnCooldown) {
+                        remainingUltByRole[slot.role] = FlashCalculator.remainingUltSec(
+                            slot = slot,
+                            nowElapsedMs = now,
+                            currentGameTimeSec = computedGameSec
+                        )
+                    }
+                }
+
                 var spokenFlashThisTick = false
                 if (current.screen == AppScreen.IN_GAME) {
                     val flashEvents = FlashVoiceBatcher.evaluate(
@@ -234,7 +248,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         playFlashEventWithLatencyGuard(primary, current.settings.voiceTone, current.settings.alertMode)
                     }
 
-                    // Silently pre-cache upcoming dynamic multi-role Flash callouts when Gemini key is set
+                    if (!spokenFlashThisTick) {
+                        val ultEvent = FlashVoiceBatcher.evaluateUltUp(
+                            enemies = current.enemies,
+                            remainingUltByRole = remainingUltByRole,
+                            announcedUltUpEventIds = announcedUltUpEventIds
+                        )
+                        if (ultEvent != null) {
+                            spokenFlashThisTick = true
+                            playFlashEventWithLatencyGuard(ultEvent, current.settings.voiceTone, current.settings.alertMode)
+                        }
+                    }
+
+                    // Silently pre-cache upcoming dynamic multi-role Flash & Ult callouts when Gemini key is set
                     val geminiKey = current.settings.geminiApiKey.trim()
                     if (geminiKey.isNotEmpty()) {
                         val upcoming = FlashVoiceBatcher.upcomingToPrefetch(
@@ -246,20 +272,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         for (u in upcoming) {
                             prefetchDynamicFlashClip(geminiKey, current.settings.voiceTone, u)
                         }
+                        FlashVoiceBatcher.upcomingUltToPrefetch(
+                            enemies = current.enemies,
+                            remainingUltByRole = remainingUltByRole,
+                            announcedUltUpEventIds = announcedUltUpEventIds
+                        )?.let { u ->
+                            prefetchDynamicFlashClip(geminiKey, current.settings.voiceTone, u)
+                        }
                     }
                 }
 
                 val updatedEnemies = current.enemies.map { slot ->
-                    if (slot.isFlashOnCooldown) {
-                        val rem = remainingByRole[slot.role] ?: 0
+                    var nextSlot = slot
+                    if (nextSlot.isFlashOnCooldown) {
+                        val rem = remainingByRole[nextSlot.role] ?: 0
                         if (rem <= 0) {
-                            slot.copy(flashCastElapsedMs = null, flashCastGameSec = null, flashEventId = 0L)
-                        } else {
-                            slot
+                            nextSlot = nextSlot.copy(flashCastElapsedMs = null, flashCastGameSec = null, flashEventId = 0L)
                         }
-                    } else {
-                        slot
                     }
+                    if (nextSlot.isUltOnCooldown) {
+                        val remUlt = remainingUltByRole[nextSlot.role] ?: 0
+                        if (remUlt <= 0 && (current.screen != AppScreen.IN_GAME || announcedUltUpEventIds[nextSlot.role] == nextSlot.ultEventId)) {
+                            nextSlot = nextSlot.copy(ultCastElapsedMs = null, ultCastGameSec = null, ultEventId = 0L)
+                        }
+                    }
+                    nextSlot
                 }
 
                 // Clear expired 25s sighted zone
@@ -443,6 +480,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         firedMilestones.clear()
         announced30sEventIds.clear()
         announcedUpEventIds.clear()
+        announcedUltUpEventIds.clear()
         _uiState.update { it.copy(screen = AppScreen.IN_GAME) }
 
         val st = _uiState.value
@@ -629,6 +667,87 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             st.copy(enemies = updated)
         }
+    }
+
+    fun triggerUlt(role: EnemyRole, castElapsedOverrideMs: Long? = null) {
+        val now = SystemClock.elapsedRealtime()
+        val effectiveCastMs = castElapsedOverrideMs?.coerceAtMost(now) ?: now
+        val lateOffsetSec = ((now - effectiveCastMs) / 1000L).toInt().coerceAtLeast(0)
+        _uiState.update { st ->
+            val slot = st.enemies.firstOrNull { it.role == role } ?: return@update st
+            if (slot.isUltOnCooldown) return@update st
+
+            val shouldStartClock = !st.isGameClockRunning && st.gameTimeSec == 0
+            if (shouldStartClock) {
+                gameClockBaseSec = lateOffsetSec
+                gameClockAnchorElapsedMs = now
+            }
+
+            val eventId = nextUltEventId++
+            val castGameSec = (st.gameTimeSec - lateOffsetSec).coerceAtLeast(0)
+            val updated = st.enemies.map {
+                if (it.role == role) {
+                    it.copy(
+                        ultCastElapsedMs = effectiveCastMs,
+                        ultCastGameSec = castGameSec,
+                        ultEventId = eventId
+                    )
+                } else it
+            }
+            st.copy(
+                enemies = updated,
+                gameTimeSec = if (shouldStartClock) lateOffsetSec else st.gameTimeSec,
+                isGameClockRunning = if (shouldStartClock) true else st.isGameClockRunning
+            )
+        }
+    }
+
+    fun adjustUltLate(role: EnemyRole, deltaSec: Int = -10) {
+        _uiState.update { st ->
+            val updated = st.enemies.map { slot ->
+                if (slot.role == role && slot.ultCastElapsedMs != null) {
+                    val newElapsed = slot.ultCastElapsedMs + (deltaSec * 1000L)
+                    val newGameSec = slot.ultCastGameSec?.let { (it + deltaSec).coerceAtLeast(0) }
+                    slot.copy(
+                        ultCastElapsedMs = newElapsed,
+                        ultCastGameSec = newGameSec
+                    )
+                } else slot
+            }
+            st.copy(enemies = updated)
+        }
+    }
+
+    fun cancelUlt(role: EnemyRole) {
+        announcedUltUpEventIds.remove(role)
+        _uiState.update { st ->
+            val updated = st.enemies.map { slot ->
+                if (slot.role == role) {
+                    slot.copy(ultCastElapsedMs = null, ultCastGameSec = null, ultEventId = 0L)
+                } else slot
+            }
+            st.copy(enemies = updated)
+        }
+    }
+
+    fun cycleUltRank(role: EnemyRole) {
+        var appliedLabel = "자동"
+        _uiState.update { st ->
+            val updated = st.enemies.map { slot ->
+                if (slot.role == role) {
+                    val nextRank = when (slot.ultRankOverride) {
+                        null -> 1
+                        1 -> 2
+                        2 -> 3
+                        else -> null
+                    }
+                    appliedLabel = nextRank?.let { "R$it 고정" } ?: "자동(Lv추정)"
+                    slot.copy(ultRankOverride = nextRank)
+                } else slot
+            }
+            st.copy(enemies = updated)
+        }
+        showVoiceBanner("궁 레벨 설정: ${role.spokenKo} $appliedLabel", isError = false)
     }
 
     fun toggleCosmicInsight(role: EnemyRole) {
@@ -1006,6 +1125,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         appliedSummaries.add("${cmd.role.spokenKo} 취소")
                     }
                 }
+                VoiceAction.ULT_DOWN -> {
+                    val slot = _uiState.value.enemies.firstOrNull { it.role == cmd.role }
+                    if (slot != null && !slot.isUltOnCooldown) {
+                        triggerUlt(cmd.role, castElapsedOverrideMs)
+                        appliedSummaries.add("${cmd.role.spokenKo} 노궁")
+                    } else if (slot != null && slot.isUltOnCooldown) {
+                        alreadyCoolingRoles.add("${cmd.role.spokenKo} 궁")
+                    }
+                }
+                VoiceAction.ULT_UP -> {
+                    val slot = _uiState.value.enemies.firstOrNull { it.role == cmd.role }
+                    if (slot != null && slot.isUltOnCooldown) {
+                        cancelUlt(cmd.role)
+                        appliedSummaries.add("${cmd.role.spokenKo} 궁 취소")
+                    }
+                }
                 VoiceAction.LUCIDITY_ON -> {
                     val slot = _uiState.value.enemies.firstOrNull { it.role == cmd.role }
                     if (slot != null && !slot.hasLucidityBoots) {
@@ -1289,7 +1424,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 riotId = riotSlot.riotId ?: existing.riotId,
                                 hasFlashSpell = riotSlot.hasFlashSpell,
                                 hasCosmicInsight = riotSlot.hasCosmicInsight,
-                                cosmicSource = CosmicSource.RIOT_CONFIRMED
+                                cosmicSource = CosmicSource.RIOT_CONFIRMED,
+                                hasUltimateHunter = riotSlot.hasUltimateHunter
                             )
                         } else {
                             existing

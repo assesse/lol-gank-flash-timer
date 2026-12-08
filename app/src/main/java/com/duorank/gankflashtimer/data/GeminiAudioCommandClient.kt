@@ -149,16 +149,18 @@ class GeminiAudioCommandClient {
             Ignore background music, keyboard clicks, and ambient chatter.
             Current enemy lineup -> $enemyLineupDesc
 
-            Listen for Korean summoner spell / boots callouts targeting one or more enemies:
+            Listen for Korean summoner spell / ultimate / boots callouts targeting one or more enemies:
             - FLASH_DOWN: "노플", "노풀", "플 빠짐", "점멸 빠짐", "플 씀", e.g. "정글 노플", "상대 미드 정글 노플", "이즈 노플", "원딜 서폿 노플"
             - FLASH_UP: "온플", "플 있음", "플 취소"
+            - ULT_DOWN: "노궁", "궁 없어", "궁 빠짐", "궁 씀", e.g. "정글 노궁", "말파 궁 없어", "원딜 노플 노궁", "정글 노플 미드 노궁"
+            - ULT_UP: "온궁", "궁 있음", "궁 취소"
             - LUCIDITY_ON: "쿨감신"
 
-            Note Korean short/slang names: 탑=TOP, 정글=JG, 미드=MID, 원딜/바텀/봇=BOT, 서폿=SUP, 이즈=이즈리얼, 모데=모데카이저, 자헨=Zaahen, 리신=리 신, 쓰레시=쓰레쉬, 케틀=케이틀린, 미포=미스 포츈, 블츠=블리츠크랭크.
-            If there is NO explicit Flash/Lucidity command (just normal game talk or noise), return "commands": [].
+            Note Korean short/slang names: 탑=TOP, 정글=JG, 미드=MID, 원딜/바텀/봇=BOT, 서폿=SUP, 이즈=이즈리얼, 모데=모데카이저, 말파=말파이트, 자헨=Zaahen, 리신=리 신, 쓰레시=쓰레쉬, 케틀=케이틀린, 미포=미스 포츈, 블츠=블리츠크랭크.
+            If there is NO explicit Flash/Ult/Lucidity command (just normal game talk or noise), return "commands": [].
 
             Return strictly valid JSON:
-            {"heard":"transcribed Korean phrase","commands":[{"role":"TOP|JG|MID|BOT|SUP","action":"FLASH_DOWN|FLASH_UP|LUCIDITY_ON"}]}
+            {"heard":"transcribed Korean phrase","commands":[{"role":"TOP|JG|MID|BOT|SUP","action":"FLASH_DOWN|FLASH_UP|ULT_DOWN|ULT_UP|LUCIDITY_ON"}]}
         """.trimIndent()
 
         val generationConfig = mutableMapOf<String, Any>(
@@ -287,6 +289,8 @@ class GeminiAudioCommandClient {
             val action = when (item.action?.uppercase()?.trim()) {
                 "FLASH_DOWN", "NO_FLASH", "FLASH_USED", "FLASH" -> VoiceAction.FLASH_DOWN
                 "FLASH_UP", "FLASH_CANCEL", "CANCEL" -> VoiceAction.FLASH_UP
+                "ULT_DOWN", "NO_ULT", "ULT_USED", "ULT", "R_DOWN", "NO_R" -> VoiceAction.ULT_DOWN
+                "ULT_UP", "ULT_CANCEL", "R_UP" -> VoiceAction.ULT_UP
                 "LUCIDITY_ON", "LUCIDITY", "IONIAN_BOOTS" -> VoiceAction.LUCIDITY_ON
                 else -> null
             } ?: return@mapNotNull null

@@ -302,7 +302,7 @@ class DomainVerificationTest {
         val rawDirCandidates = listOf(File("src/main/res/raw"), File("app/src/main/res/raw"))
         val rawDir = rawDirCandidates.firstOrNull { it.exists() } ?: error("res/raw not found")
         val mp3s = rawDir.listFiles { f -> f.extension == "mp3" }.orEmpty()
-        assertEquals(34, mp3s.size)
+        assertEquals(46, mp3s.size)
         assertTrue(mp3s.all { it.length() > 3000L })
     }
 
@@ -587,5 +587,108 @@ class DomainVerificationTest {
         val msg = GeminiVisionClient().extractGoogleErrorMessage(raw402)
         assertTrue(msg.contains("Your project spend limit has been reached."))
         assertTrue(msg.contains("FAILED_PRECONDITION"))
+    }
+
+    @Test
+    fun ultimateCooldownDataMathAndVoiceCommandsVerify() {
+        val champs = loadBundledChampions()
+        assertEquals(173, champs.size)
+        assertTrue(champs.all { it.ultCd.size == 3 && it.ultCd.all { cd -> cd > 0 } && it.ultNameKo.isNotBlank() })
+
+        val leeSin = champs.first { it.id == "LeeSin" }
+        val karthus = champs.first { it.id == "Karthus" }
+        val tahmKench = champs.first { it.id == "TahmKench" }
+        val zaahen = champs.first { it.id == "Zaahen" }
+
+        assertEquals(listOf(110, 85, 60), leeSin.ultCd)
+        assertEquals(listOf(200, 180, 160), karthus.ultCd)
+        assertEquals(listOf(120, 100, 80), tahmKench.ultCd)
+        assertEquals(listOf(110, 95, 80), zaahen.ultCd)
+
+        // Ult rank scales by game clock (JG R1 before 19:30, R2 at 22:00, R3 at 31:00)
+        assertEquals(110, FlashCalculator.effectiveUltCooldownSec(leeSin, EnemyRole.JG, gameTimeSec = 600, hasLucidityBoots = false))
+        assertEquals(85, FlashCalculator.effectiveUltCooldownSec(leeSin, EnemyRole.JG, gameTimeSec = 1320, hasLucidityBoots = false))
+        assertEquals(60, FlashCalculator.effectiveUltCooldownSec(leeSin, EnemyRole.JG, gameTimeSec = 1860, hasLucidityBoots = false))
+
+        // Lucidity Boots (+10 AH) and Ultimate Hunter reduce Ult cooldown (110 / 1.10 = 100; 110 / (1 + (10 + 16)/100) = 87)
+        assertEquals(100, FlashCalculator.effectiveUltCooldownSec(leeSin, EnemyRole.JG, gameTimeSec = 600, hasLucidityBoots = true))
+        assertEquals(87, FlashCalculator.effectiveUltCooldownSec(leeSin, EnemyRole.JG, gameTimeSec = 600, hasLucidityBoots = true, hasUltimateHunter = true))
+
+        // Cosmic Insight affects Flash ONLY, never Ult
+        assertEquals(110, FlashCalculator.effectiveUltCooldownSec(leeSin, EnemyRole.JG, gameTimeSec = 600, hasLucidityBoots = false, rankOverride = 1))
+
+        fun slot(role: EnemyRole, champ: Champion, ultEventId: Long = 0L, ultCastElapsedMs: Long? = null) =
+            EnemySlot(role = role, champion = champ, ultEventId = ultEventId, ultCastElapsedMs = ultCastElapsedMs)
+
+        val ahri = champs.first { it.id == "Ahri" }
+        val ezreal = champs.first { it.id == "Ezreal" }
+        val thresh = champs.first { it.id == "Thresh" }
+        val mord = champs.first { it.id == "Mordekaiser" }
+        val enemies = listOf(
+            slot(EnemyRole.TOP, mord),
+            slot(EnemyRole.JG, leeSin),
+            slot(EnemyRole.MID, ahri),
+            slot(EnemyRole.BOT, ezreal),
+            slot(EnemyRole.SUP, thresh)
+        )
+
+        // Ultimate voice commands ("XX 노궁", "XX 궁 없어", "녹음" STT mishearing, multi-role, multi-clause, cancel)
+        val jgUlt = VoiceCommandParser.parse(listOf("정글 노궁"), enemies)
+        assertEquals(listOf(EnemyRole.JG to VoiceAction.ULT_DOWN), jgUlt.map { it.role to it.action })
+
+        val leeUlt = VoiceCommandParser.parse(listOf("리신 궁 없어"), enemies)
+        assertEquals(listOf(EnemyRole.JG to VoiceAction.ULT_DOWN), leeUlt.map { it.role to it.action })
+
+        val jgSttVariant = VoiceCommandParser.parse(listOf("정글 녹음"), enemies)
+        assertEquals(listOf(EnemyRole.JG to VoiceAction.ULT_DOWN), jgSttVariant.map { it.role to it.action })
+
+        val duoUlt = VoiceCommandParser.parse(listOf("원딜 서폿 노궁"), enemies)
+        assertEquals(
+            listOf(EnemyRole.BOT to VoiceAction.ULT_DOWN, EnemyRole.SUP to VoiceAction.ULT_DOWN),
+            duoUlt.map { it.role to it.action }
+        )
+
+        val bothOnBot = VoiceCommandParser.parse(listOf("원딜 노플 노궁"), enemies)
+        assertEquals(
+            listOf(EnemyRole.BOT to VoiceAction.FLASH_DOWN, EnemyRole.BOT to VoiceAction.ULT_DOWN),
+            bothOnBot.map { it.role to it.action }
+        )
+
+        val multiClause = VoiceCommandParser.parse(listOf("정글 노플 미드 노궁"), enemies)
+        assertEquals(
+            listOf(EnemyRole.JG to VoiceAction.FLASH_DOWN, EnemyRole.MID to VoiceAction.ULT_DOWN),
+            multiClause.map { it.role to it.action }
+        )
+
+        val midCancel = VoiceCommandParser.parse(listOf("미드 온궁"), enemies)
+        assertEquals(listOf(EnemyRole.MID to VoiceAction.ULT_UP), midCancel.map { it.role to it.action })
+
+        // Gemini JSON parsing for ULT_DOWN + ULT_UP
+        val audioClient = GeminiAudioCommandClient()
+        val parsedJson = audioClient.parseAudioCommandJson(
+            """{"heard":"정글 노플 미드 노궁","commands":[{"role":"JG","action":"FLASH_DOWN"},{"role":"MID","action":"ULT_DOWN"}]}""",
+            enemies
+        )
+        assertEquals(
+            listOf(EnemyRole.JG to VoiceAction.FLASH_DOWN, EnemyRole.MID to VoiceAction.ULT_DOWN),
+            parsedJson.commands.map { it.role to it.action }
+        )
+
+        // Coalesced Ult UP voice batcher ("미드, 정글 궁 돌았습니다.")
+        val activeUltEnemies = listOf(
+            slot(EnemyRole.JG, leeSin, ultEventId = 10L, ultCastElapsedMs = 1000L),
+            slot(EnemyRole.MID, ahri, ultEventId = 11L, ultCastElapsedMs = 1000L)
+        )
+        val announcedUlt = mutableMapOf<EnemyRole, Long>()
+        val ultEvent = FlashVoiceBatcher.evaluateUltUp(
+            enemies = activeUltEnemies,
+            remainingUltByRole = mapOf(EnemyRole.JG to 0, EnemyRole.MID to 4),
+            announcedUltUpEventIds = announcedUlt
+        )
+        assertNotNull(ultEvent)
+        assertEquals(FlashVoiceType.ULT_UP, ultEvent!!.type)
+        assertEquals("정글, 미드 궁 돌았습니다.", ultEvent.textKo)
+        assertEquals(10L, announcedUlt[EnemyRole.JG])
+        assertEquals(11L, announcedUlt[EnemyRole.MID])
     }
 }

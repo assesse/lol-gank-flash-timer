@@ -50,10 +50,19 @@ data class Champion(
     @SerializedName("id") val id: String,
     @SerializedName("key") val key: Int,
     @SerializedName("nameKo") val nameKo: String,
-    @SerializedName("tags") val tags: List<String> = emptyList()
+    @SerializedName("tags") val tags: List<String> = emptyList(),
+    @SerializedName("ultNameKo") val ultNameKo: String = "궁극기",
+    @SerializedName("ultImage") val ultImage: String = "",
+    @SerializedName("ultCd") val ultCd: List<Int> = listOf(120, 100, 80)
 ) {
     val iconUrl: String
         get() = "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/$id.png"
+    val ultIconUrl: String?
+        get() = ultImage.takeIf { it.isNotBlank() }?.let {
+            "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/spell/$it"
+        }
+    val isFormOrShortUlt: Boolean
+        get() = (ultCd.firstOrNull() ?: 120) <= 6
 }
 
 data class EnemySlot(
@@ -66,10 +75,17 @@ data class EnemySlot(
     val hasLucidityBoots: Boolean = false,
     val flashCastElapsedMs: Long? = null,
     val flashCastGameSec: Int? = null,
-    val flashEventId: Long = 0L
+    val flashEventId: Long = 0L,
+    val hasUltimateHunter: Boolean = false,
+    val ultRankOverride: Int? = null,
+    val ultCastElapsedMs: Long? = null,
+    val ultCastGameSec: Int? = null,
+    val ultEventId: Long = 0L
 ) {
     val isFlashOnCooldown: Boolean
         get() = hasFlashSpell && flashCastElapsedMs != null
+    val isUltOnCooldown: Boolean
+        get() = ultCastElapsedMs != null
 }
 
 enum class EnemyStartSide(val labelKo: String) {

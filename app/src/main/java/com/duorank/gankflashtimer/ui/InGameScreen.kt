@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -47,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.duorank.gankflashtimer.MainUiState
 import com.duorank.gankflashtimer.R
 import com.duorank.gankflashtimer.domain.AlertMode
@@ -75,6 +78,10 @@ fun InGameScreen(
     onTriggerFlash: (EnemyRole) -> Unit,
     onAdjustFlashLate: (EnemyRole) -> Unit,
     onCancelFlash: (EnemyRole) -> Unit,
+    onTriggerUlt: (EnemyRole) -> Unit,
+    onAdjustUltLate: (EnemyRole) -> Unit,
+    onCancelUlt: (EnemyRole) -> Unit,
+    onCycleUltRank: (EnemyRole) -> Unit,
     onToggleCosmic: (EnemyRole) -> Unit,
     onToggleLucidity: (EnemyRole) -> Unit,
     onAssignChampion: (EnemyRole, Champion) -> Unit,
@@ -585,6 +592,10 @@ fun InGameScreen(
                         onTapFlash = { onTriggerFlash(slot.role) },
                         onTapMinus10 = { onAdjustFlashLate(slot.role) },
                         onTapCancel = { onCancelFlash(slot.role) },
+                        onTapUlt = { onTriggerUlt(slot.role) },
+                        onLongPressUlt = { onCycleUltRank(slot.role) },
+                        onTapUltMinus10 = { onAdjustUltLate(slot.role) },
+                        onTapUltCancel = { onCancelUlt(slot.role) },
                         onToggleCosmic = { onToggleCosmic(slot.role) },
                         onToggleLucidity = { onToggleLucidity(slot.role) }
                     )
@@ -630,6 +641,7 @@ private fun SmallClockBtn(label: String, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EnemyFlashCard(
     slot: EnemySlot,
@@ -640,6 +652,10 @@ private fun EnemyFlashCard(
     onTapFlash: () -> Unit,
     onTapMinus10: () -> Unit,
     onTapCancel: () -> Unit,
+    onTapUlt: () -> Unit,
+    onLongPressUlt: () -> Unit,
+    onTapUltMinus10: () -> Unit,
+    onTapUltCancel: () -> Unit,
     onToggleCosmic: () -> Unit,
     onToggleLucidity: () -> Unit
 ) {
@@ -659,9 +675,33 @@ private fun EnemyFlashCard(
         FlashCalculator.returnGameTimeSec(slot.flashCastGameSec, slot.hasCosmicInsight, slot.hasLucidityBoots)
     } else null
 
+    val ultRefGameSec = slot.ultCastGameSec?.takeIf { it > 0 } ?: gameTimeSec
+    val ultRank = FlashCalculator.effectiveUltRank(slot.role, ultRefGameSec, slot.ultRankOverride)
+    val totalUltCdSec = FlashCalculator.effectiveUltCooldownSec(
+        champion = slot.champion,
+        role = slot.role,
+        gameTimeSec = ultRefGameSec,
+        hasLucidityBoots = slot.hasLucidityBoots,
+        hasUltimateHunter = slot.hasUltimateHunter,
+        rankOverride = slot.ultRankOverride
+    )
+    val remainingUltSec = FlashCalculator.remainingUltSec(
+        slot = slot,
+        nowElapsedMs = nowElapsedMs,
+        currentGameTimeSec = gameTimeSec
+    )
+    val isUltCountingDown = slot.ultCastElapsedMs != null && remainingUltSec > 0
+    val ultProgressFraction = if (isUltCountingDown && totalUltCdSec > 0) {
+        (remainingUltSec.toFloat() / totalUltCdSec.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val returnUltGameSec = if (isUltCountingDown) {
+        FlashCalculator.returnUltGameTimeSec(slot, gameTimeSec)
+    } else null
+
     val cardBorder = when {
-        isCountingDown && remainingSec <= 30 -> HextechColors.WarningAmber.copy(alpha = 0.8f)
-        isCountingDown -> HextechColors.BorderSubtle
+        (isCountingDown && remainingSec <= 30) || (isUltCountingDown && remainingUltSec <= 15) ->
+            HextechColors.WarningAmber.copy(alpha = 0.8f)
+        isCountingDown || isUltCountingDown -> HextechColors.BorderSubtle
         slot.role == EnemyRole.BOT || slot.role == EnemyRole.SUP -> HextechColors.HextechGold.copy(alpha = 0.35f)
         else -> HextechColors.BorderSubtle
     }
@@ -671,9 +711,9 @@ private fun EnemyFlashCard(
             .clip(RoundedCornerShape(14.dp))
             .background(HextechColors.SurfaceCard)
             .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
-            .padding(horizontal = 9.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // Left: Role + Champion Avatar (tap to pick/swap)
         Row(
@@ -681,16 +721,15 @@ private fun EnemyFlashCard(
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
                 .clickable { onTapAvatar() }
-                .padding(end = 2.dp)
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.width(56.dp)
+                modifier = Modifier.width(48.dp)
             ) {
                 Box(contentAlignment = Alignment.TopStart) {
                     ChampionAvatar(
                         champion = slot.champion,
-                        size = 48.dp,
+                        size = 42.dp,
                         borderColor = if (slot.role == EnemyRole.JG) HextechColors.HextechGold else HextechColors.BorderSubtle,
                         fallbackLabel = slot.role.label
                     )
@@ -699,11 +738,11 @@ private fun EnemyFlashCard(
                             .clip(RoundedCornerShape(5.dp))
                             .background(Color(0xDD080D14))
                             .border(0.75.dp, HextechColors.BorderSubtle, RoundedCornerShape(5.dp))
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                            .padding(horizontal = 3.dp, vertical = 1.dp)
                     ) {
                         Text(
                             text = slot.role.label,
-                            fontSize = 9.sp,
+                            fontSize = 8.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (slot.role == EnemyRole.BOT || slot.role == EnemyRole.SUP) {
                                 HextechColors.HextechGold
@@ -716,7 +755,7 @@ private fun EnemyFlashCard(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = slot.champion?.nameKo ?: slot.role.label,
-                    fontSize = 10.sp,
+                    fontSize = 9.sp,
                     color = HextechColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -724,12 +763,12 @@ private fun EnemyFlashCard(
             }
         }
 
-        // Center: Giant 1-Tap Flash Timer Button
+        // Center-Left: 1-Tap Flash Timer Box
         Box(
             modifier = Modifier
-                .weight(1f)
+                .weight(1.04f)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(11.dp))
                 .background(
                     when {
                         !slot.hasFlashSpell -> HextechColors.SurfaceDark
@@ -744,7 +783,7 @@ private fun EnemyFlashCard(
                         isCountingDown -> if (remainingSec <= 30) HextechColors.WarningAmber else HextechColors.BorderSubtle
                         else -> HextechColors.FlashGold.copy(alpha = 0.65f)
                     },
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(11.dp)
                 )
                 .clickable { onTapFlash() }
         ) {
@@ -752,7 +791,7 @@ private fun EnemyFlashCard(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
                         text = "점멸 없음",
-                        fontSize = 13.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = HextechColors.TextMuted
                     )
@@ -762,7 +801,7 @@ private fun EnemyFlashCard(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -771,14 +810,14 @@ private fun EnemyFlashCard(
                             painter = painterResource(R.drawable.ic_spell_flash),
                             contentDescription = "Flash",
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .border(1.dp, HextechColors.FlashGold, RoundedCornerShape(8.dp))
+                                .size(25.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .border(1.dp, HextechColors.FlashGold, RoundedCornerShape(6.dp))
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "ON",
-                            fontSize = 21.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = HextechColors.FlashGold
                         )
@@ -787,7 +826,7 @@ private fun EnemyFlashCard(
                     Text(
                         text = FlashCalculator.formatMinSec(totalCdSec),
                         style = TextStyle(
-                            fontSize = 15.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = HextechColors.TextSecondary,
                             fontFeatureSettings = "tnum"
@@ -795,7 +834,6 @@ private fun EnemyFlashCard(
                     )
                 }
             } else {
-                // Counting Down — depleting bar + crisp tabular countdown + @ return time + [-10s] + [✕]
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
@@ -809,7 +847,7 @@ private fun EnemyFlashCard(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -817,41 +855,45 @@ private fun EnemyFlashCard(
                         Text(
                             text = FlashCalculator.formatMinSec(remainingSec),
                             style = TextStyle(
-                                fontSize = 26.sp,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (remainingSec <= 30) HextechColors.WarningAmber else HextechColors.TextPrimary,
                                 fontFeatureSettings = "tnum"
-                            )
+                            ),
+                            maxLines = 1,
+                            softWrap = false
                         )
                         if (returnGameSec != null && (gameTimeSec > 0 || (slot.flashCastGameSec ?: 0) > 0)) {
                             Text(
                                 text = "@ ${FlashCalculator.formatClockMinSec(returnGameSec)}",
                                 style = TextStyle(
-                                    fontSize = 11.sp,
+                                    fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = HextechColors.CosmicCyan,
                                     fontFeatureSettings = "tnum"
-                                )
+                                ),
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(Color(0x88000000))
-                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
+                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(6.dp))
                                 .clickable { onTapMinus10() }
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                                .padding(horizontal = 5.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "-10s",
-                                fontSize = 11.sp,
+                                text = "-10",
+                                fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = HextechColors.TextPrimary
                             )
@@ -859,16 +901,16 @@ private fun EnemyFlashCard(
 
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(Color(0x88000000))
-                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
+                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(6.dp))
                                 .clickable { onTapCancel() }
-                                .padding(horizontal = 9.dp, vertical = 8.dp),
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "✕",
-                                fontSize = 12.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = HextechColors.TextSecondary
                             )
@@ -878,10 +920,162 @@ private fun EnemyFlashCard(
             }
         }
 
-        // Right: Official Cosmic Insight (우통 +18) & Lucidity Boots (쿨감신 +10) 1-Tap Toggles
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Center-Right: 1-Tap Ultimate (R) Timer Box (Long press cycles R1/R2/R3/Auto)
+        val isFormUlt = slot.champion?.isFormOrShortUlt == true
+        Box(
+            modifier = Modifier
+                .weight(1.0f)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(11.dp))
+                .background(
+                    when {
+                        isUltCountingDown -> Color(0xFF131126)
+                        isFormUlt -> HextechColors.SurfaceDark
+                        else -> HextechColors.UltViolet.copy(alpha = 0.13f)
+                    }
+                )
+                .border(
+                    width = 1.dp,
+                    color = when {
+                        isUltCountingDown -> if (remainingUltSec <= 15) HextechColors.WarningAmber else HextechColors.UltViolet.copy(alpha = 0.55f)
+                        isFormUlt -> HextechColors.BorderSubtle
+                        else -> HextechColors.UltViolet.copy(alpha = 0.60f)
+                    },
+                    shape = RoundedCornerShape(11.dp)
+                )
+                .combinedClickable(
+                    onClick = onTapUlt,
+                    onLongClick = onLongPressUlt
+                )
+        ) {
+            if (!isUltCountingDown) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        UltSpellIcon(ultIconUrl = slot.champion?.ultIconUrl, isFormUlt = isFormUlt)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isFormUlt) "변신" else "ON",
+                            fontSize = if (isFormUlt) 12.sp else 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isFormUlt) HextechColors.TextMuted else HextechColors.UltViolet
+                        )
+                    }
+
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Center) {
+                        Text(
+                            text = if (slot.ultRankOverride != null) "R$ultRank*" else "R$ultRank",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (slot.ultRankOverride != null) HextechColors.HextechGold else HextechColors.TextMuted
+                        )
+                        Text(
+                            text = FlashCalculator.formatMinSec(totalUltCdSec),
+                            style = TextStyle(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = HextechColors.TextSecondary,
+                                fontFeatureSettings = "tnum"
+                            )
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(ultProgressFraction)
+                        .background(
+                            if (remainingUltSec <= 15) HextechColors.WarningAmber.copy(alpha = 0.22f)
+                            else HextechColors.UltVioletDeep.copy(alpha = 0.34f)
+                        )
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.Center) {
+                        Text(
+                            text = FlashCalculator.formatMinSec(remainingUltSec),
+                            style = TextStyle(
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (remainingUltSec <= 15) HextechColors.WarningAmber else HextechColors.UltViolet,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        if (returnUltGameSec != null && (gameTimeSec > 0 || (slot.ultCastGameSec ?: 0) > 0)) {
+                            Text(
+                                text = "@ ${FlashCalculator.formatClockMinSec(returnUltGameSec)}",
+                                style = TextStyle(
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HextechColors.CosmicCyan,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0x88000000))
+                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(6.dp))
+                                .clickable { onTapUltMinus10() }
+                                .padding(horizontal = 5.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "-10",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = HextechColors.TextPrimary
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0x88000000))
+                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(6.dp))
+                                .clickable { onTapUltCancel() }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "✕",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = HextechColors.TextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right: Stacked Cosmic Insight (우통 +18) & Lucidity Boots (쿨감신 +10) Toggles
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             HasteIconToggle(
                 drawableRes = R.drawable.ic_rune_cosmic,
@@ -900,10 +1094,61 @@ private fun EnemyFlashCard(
                 drawableRes = R.drawable.ic_item_lucidity,
                 active = slot.hasLucidityBoots,
                 activeRing = HextechColors.LucidityBlue,
-                badge = null,
-                badgeColor = HextechColors.LucidityBlue,
+                badge = if (slot.hasUltimateHunter) "궁사" else null,
+                badgeColor = HextechColors.UltViolet,
                 label = "쿨감신",
                 onClick = onToggleLucidity
+            )
+        }
+    }
+}
+
+@Composable
+private fun UltSpellIcon(
+    ultIconUrl: String?,
+    isFormUlt: Boolean
+) {
+    val borderColor = if (isFormUlt) HextechColors.BorderSubtle else HextechColors.UltViolet
+    Box(
+        modifier = Modifier
+            .size(25.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(HextechColors.UltVioletDeep.copy(alpha = if (isFormUlt) 0.18f else 0.35f))
+            .border(1.dp, borderColor, RoundedCornerShape(6.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!ultIconUrl.isNullOrBlank()) {
+            SubcomposeAsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(ultIconUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = "R",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                error = {
+                    Text(
+                        text = "R",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = borderColor
+                    )
+                },
+                loading = {
+                    Text(
+                        text = "R",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = borderColor
+                    )
+                }
+            )
+        } else {
+            Text(
+                text = "R",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = borderColor
             )
         }
     }
@@ -919,51 +1164,40 @@ private fun HasteIconToggle(
     label: String,
     onClick: () -> Unit
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .clickable { onClick() }
-            .padding(2.dp)
     ) {
-        Box {
-            Image(
-                painter = painterResource(drawableRes),
-                contentDescription = label,
+        Image(
+            painter = painterResource(drawableRes),
+            contentDescription = label,
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .alpha(if (active) 1f else 0.30f)
+                .border(
+                    width = if (active) 1.5.dp else 1.dp,
+                    color = if (active) activeRing else HextechColors.BorderSubtle,
+                    shape = RoundedCornerShape(8.dp)
+                )
+        )
+        if (badge != null) {
+            Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .alpha(if (active) 1f else 0.30f)
-                    .border(
-                        width = if (active) 2.dp else 1.dp,
-                        color = if (active) activeRing else HextechColors.BorderSubtle,
-                        shape = RoundedCornerShape(10.dp)
-                    )
-            )
-            if (badge != null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(15.dp)
-                        .clip(CircleShape)
-                        .background(badgeColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = badge,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.Black
-                    )
-                }
+                    .align(Alignment.TopEnd)
+                    .clip(CircleShape)
+                    .background(badgeColor)
+                    .padding(horizontal = 3.dp, vertical = 0.5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = badge,
+                    fontSize = 7.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.Black
+                )
             }
         }
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = label,
-            fontSize = 9.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-            color = if (active) activeRing else HextechColors.TextMuted
-        )
     }
 }

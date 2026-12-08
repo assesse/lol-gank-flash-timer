@@ -178,6 +178,7 @@ class RiotSpectatorClient {
             val champ = candidates[participantIdx].champion
             val hasFlash = p.spell1Id == FLASH_SPELL_ID || p.spell2Id == FLASH_SPELL_ID
             val hasCosmic = p.perks?.perkIds?.contains(COSMIC_INSIGHT_PERK_ID) == true
+            val hasUltHunter = p.perks?.perkIds?.contains(ULTIMATE_HUNTER_PERK_ID) == true
             val role = roles.getOrElse(roleIdx) { EnemyRole.SUP }
             EnemySlot(
                 role = role,
@@ -185,7 +186,8 @@ class RiotSpectatorClient {
                 riotId = p.riotId?.takeIf { it.isNotBlank() },
                 hasFlashSpell = hasFlash,
                 hasCosmicInsight = hasCosmic,
-                cosmicSource = CosmicSource.RIOT_CONFIRMED
+                cosmicSource = CosmicSource.RIOT_CONFIRMED,
+                hasUltimateHunter = hasUltHunter
             )
         }
 
@@ -232,5 +234,6 @@ class RiotSpectatorClient {
         const val FLASH_SPELL_ID = 4L
         const val SMITE_SPELL_ID = 11L
         const val COSMIC_INSIGHT_PERK_ID = 8347L
+        const val ULTIMATE_HUNTER_PERK_ID = 8106L
     }
 }

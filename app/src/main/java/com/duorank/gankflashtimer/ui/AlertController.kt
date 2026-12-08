@@ -152,7 +152,7 @@ class AlertController(context: Context) {
     ) {
         if (mode == AlertMode.VISUAL_ONLY) return
         vibratePattern(
-            if (event.type == FlashVoiceType.UP) longArrayOf(0, 85, 60, 85)
+            if (event.type == FlashVoiceType.UP || event.type == FlashVoiceType.ULT_UP) longArrayOf(0, 85, 60, 85)
             else longArrayOf(0, 65)
         )
         if (mode != AlertMode.SOUND_VIBRATE) return
@@ -304,6 +304,15 @@ class AlertController(context: Context) {
                     "bot_sup" -> R.raw.flash_f_30s_bot_sup
                     else -> null
                 }
+                FlashVoiceType.ULT_UP -> when (key) {
+                    "top" -> R.raw.ult_f_up_top
+                    "jg" -> R.raw.ult_f_up_jg
+                    "mid" -> R.raw.ult_f_up_mid
+                    "bot" -> R.raw.ult_f_up_bot
+                    "sup" -> R.raw.ult_f_up_sup
+                    "bot_sup" -> R.raw.ult_f_up_bot_sup
+                    else -> null
+                }
             }
             VoiceTone.MALE -> when (type) {
                 FlashVoiceType.UP -> when (key) {
@@ -322,6 +331,15 @@ class AlertController(context: Context) {
                     "bot" -> R.raw.flash_m_30s_bot
                     "sup" -> R.raw.flash_m_30s_sup
                     "bot_sup" -> R.raw.flash_m_30s_bot_sup
+                    else -> null
+                }
+                FlashVoiceType.ULT_UP -> when (key) {
+                    "top" -> R.raw.ult_m_up_top
+                    "jg" -> R.raw.ult_m_up_jg
+                    "mid" -> R.raw.ult_m_up_mid
+                    "bot" -> R.raw.ult_m_up_bot
+                    "sup" -> R.raw.ult_m_up_sup
+                    "bot_sup" -> R.raw.ult_m_up_bot_sup
                     else -> null
                 }
             }
