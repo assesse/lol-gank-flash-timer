@@ -3,11 +3,13 @@ package com.duorank.gankflashtimer
 import android.app.Application
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.duorank.gankflashtimer.data.AppSettings
 import com.duorank.gankflashtimer.data.ChampionRepository
 import com.duorank.gankflashtimer.data.GeminiAudioCommandClient
+import com.duorank.gankflashtimer.data.GeminiQuotaOrBillingException
 import com.duorank.gankflashtimer.data.GeminiTtsClient
 import com.duorank.gankflashtimer.data.GeminiVisionClient
 import com.duorank.gankflashtimer.data.LoadingScanResult
@@ -100,6 +102,7 @@ data class MainUiState(
     val isAnalyzingVoice: Boolean = false,
     val lastVoiceFeedback: String? = null,
     val isVoiceFeedbackError: Boolean = false,
+    val forceLocalVoiceFallback: Boolean = false,
     val isGeneratingVoices: Boolean = false,
     val voiceGenStatus: String? = null
 ) {
@@ -172,6 +175,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         startTicker()
+        if (loadedSettings.geminiApiKey.isNotBlank()) {
+            probeGeminiOnStartup(loadedSettings.geminiApiKey, loadedSettings.geminiModel)
+        }
+    }
+
+    private fun probeGeminiOnStartup(apiKey: String, preferredModel: String) {
+        viewModelScope.launch {
+            geminiClient.probeWorkingFlashModel(apiKey, preferredModel)
+                .onSuccess { model ->
+                    geminiAudioClient.setVerifiedWorkingModel(model)
+                }
+                .onFailure { err ->
+                    runCatching { Log.w("GankTimer", "Startup Gemini probe failed: ${err.message}") }
+                }
+        }
     }
 
     private fun startTicker() {
@@ -920,8 +938,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         showVoiceBanner("🎙 음성 작음/무음 인식", isError = true)
                     }
                 }.onFailure { err ->
-                    val errText = err.message?.replace("\n", " ")?.take(48) ?: "응답 없음"
-                    showVoiceBanner("🎙 API 오류: $errText", isError = true)
+                    if (err is GeminiQuotaOrBillingException) {
+                        _uiState.update { it.copy(forceLocalVoiceFallback = true) }
+                        showVoiceBanner("🎙 Gemini 결제/한도(${err.httpCode}) → 무료 음성인식 자동 전환", isError = true)
+                    } else {
+                        val errText = err.message?.replace("\n", " ")?.take(56) ?: "응답 없음"
+                        showVoiceBanner("🎙 API 오류: $errText", isError = true)
+                    }
                 }
             } finally {
                 inFlightVoiceAnalyses = (inFlightVoiceAnalyses - 1).coerceAtLeast(0)
@@ -930,16 +953,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun handleVoiceHypotheses(hypotheses: List<String>) {
+    fun handleVoiceHypotheses(hypotheses: List<String>, isFinal: Boolean = true) {
         val st = _uiState.value
         if (st.screen != AppScreen.IN_GAME) return
+        runCatching { Log.i("GankTimer", "LocalSTT final=$isFinal hypotheses=$hypotheses") }
         val commands = VoiceCommandParser.parse(hypotheses, st.enemies)
-        if (commands.isEmpty()) return
-        applyParsedVoiceCommands(
-            commands = commands,
-            heardPreview = commands.firstOrNull()?.matchedLabel,
-            castElapsedOverrideMs = null
-        )
+        if (commands.isNotEmpty()) {
+            applyParsedVoiceCommands(
+                commands = commands,
+                heardPreview = commands.firstOrNull()?.matchedLabel,
+                castElapsedOverrideMs = null
+            )
+        } else if (isFinal) {
+            hypotheses.firstOrNull()?.takeIf { it.isNotBlank() }?.let { heard ->
+                showVoiceBanner("🎙 인식: \"${heard.take(26)}\"", isError = false)
+            }
+        }
     }
 
     private fun applyParsedVoiceCommands(
@@ -1004,25 +1033,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         riotPlatform: String
     ) {
         settingsStore.saveApiSettings(geminiApiKey, geminiModel, riotApiKey, myRiotId, riotPlatform)
+        val reloaded = settingsStore.load()
         _uiState.update {
             it.copy(
-                settings = settingsStore.load(),
+                settings = reloaded,
+                forceLocalVoiceFallback = false,
                 geminiTestStatus = null,
                 riotTestStatus = null
             )
+        }
+        if (reloaded.geminiApiKey.isNotBlank()) {
+            probeGeminiOnStartup(reloaded.geminiApiKey, reloaded.geminiModel)
         }
     }
 
     fun testGeminiConnection(apiKey: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingGemini = true, geminiTestStatus = null) }
-            val result = geminiClient.resolveBestFlashModel(apiKey)
+            val result = geminiClient.probeWorkingFlashModel(apiKey, _uiState.value.settings.geminiModel)
             result.fold(
                 onSuccess = { model ->
+                    geminiAudioClient.setVerifiedWorkingModel(model)
                     _uiState.update {
                         it.copy(
                             isTestingGemini = false,
-                            geminiTestStatus = "연결 성공 · 추천 모델: $model"
+                            forceLocalVoiceFallback = false,
+                            geminiTestStatus = "연결 성공 · 작동 모델: $model"
                         )
                     }
                 },

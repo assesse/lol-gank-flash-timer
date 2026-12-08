@@ -12,8 +12,9 @@ import android.speech.SpeechRecognizer
 class VoiceCommandListener(
     context: Context,
     private val isTtsSpeaking: () -> Boolean,
-    private val onHypotheses: (List<String>) -> Unit,
+    private val onHypotheses: (List<String>, Boolean) -> Unit,
     private val onStateChanged: (Boolean) -> Unit,
+    private val onSpeechActiveChanged: ((Boolean) -> Unit)? = null,
     private val onError: (String) -> Unit
 ) {
     private val appContext = context.applicationContext
@@ -60,6 +61,7 @@ class VoiceCommandListener(
             mainHandler.removeCallbacks(restartRunnable)
             mainHandler.removeCallbacks(watchdogRunnable)
             runCatching { recognizer?.cancel() }
+            onSpeechActiveChanged?.invoke(false)
             onStateChanged(false)
         }
     }
@@ -67,6 +69,9 @@ class VoiceCommandListener(
     fun setPausedForTts(paused: Boolean) {
         mainHandler.post {
             pausedForTts = paused
+            if (paused) {
+                onSpeechActiveChanged?.invoke(false)
+            }
             if (!shouldListen) return@post
             if (paused) {
                 mainHandler.removeCallbacks(restartRunnable)
@@ -96,10 +101,16 @@ class VoiceCommandListener(
         recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
+                override fun onBeginningOfSpeech() {
+                    if (shouldListen && !pausedForTts && !isTtsSpeaking()) {
+                        onSpeechActiveChanged?.invoke(true)
+                    }
+                }
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
+                override fun onEndOfSpeech() {
+                    onSpeechActiveChanged?.invoke(false)
+                }
 
                 override fun onPartialResults(partialResults: Bundle?) {
                     if (!shouldListen || pausedForTts || isTtsSpeaking()) return
@@ -108,12 +119,13 @@ class VoiceCommandListener(
                         ?.filter { it.isNotBlank() }
                         .orEmpty()
                     if (list.isNotEmpty()) {
-                        onHypotheses(list)
+                        onHypotheses(list, false)
                     }
                 }
 
                 override fun onResults(results: Bundle?) {
                     mainHandler.removeCallbacks(watchdogRunnable)
+                    onSpeechActiveChanged?.invoke(false)
                     if (!shouldListen) return
                     if (!pausedForTts && !isTtsSpeaking()) {
                         val list = results
@@ -121,7 +133,7 @@ class VoiceCommandListener(
                             ?.filter { it.isNotBlank() }
                             .orEmpty()
                         if (list.isNotEmpty()) {
-                            onHypotheses(list)
+                            onHypotheses(list, true)
                         }
                     }
                     scheduleRestart(300L)
@@ -129,6 +141,7 @@ class VoiceCommandListener(
 
                 override fun onError(error: Int) {
                     mainHandler.removeCallbacks(watchdogRunnable)
+                    onSpeechActiveChanged?.invoke(false)
                     if (!shouldListen) return
                     when (error) {
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {

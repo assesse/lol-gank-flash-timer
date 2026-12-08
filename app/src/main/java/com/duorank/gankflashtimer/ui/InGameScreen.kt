@@ -131,39 +131,39 @@ fun InGameScreen(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // 1. Compact HUD Top Bar: Back | Clock (-5s / 02:45 / +5s / 0:55) | OP.GG + Alert Mode
+            // 1. Compact HUD Top Bar: Back | Clock (-5s / 02:45 / +5s / 0:55) | OP.GG + Mic + Alert Mode
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .height(46.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(9.dp))
                         .background(HextechColors.SurfaceElevated)
-                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(10.dp))
+                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(9.dp))
                         .clickable { onBackToSetup() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("←", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
+                    Text("←", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
                 }
 
                 // Game Clock Cluster
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(11.dp))
                         .background(HextechColors.SurfaceElevated)
                         .border(
                             width = 1.dp,
                             color = if (uiState.isGameClockRunning) HextechColors.SafeEmerald.copy(alpha = 0.65f) else HextechColors.BorderSubtle,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(11.dp)
                         )
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .padding(horizontal = 5.dp, vertical = 3.dp)
                 ) {
                     SmallClockBtn("-5s") { onAdjustGameClock(-5) }
 
@@ -175,7 +175,7 @@ fun InGameScreen(
                                 onClick = onToggleGameClock,
                                 onLongClick = onResetGameClock
                             )
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -186,11 +186,11 @@ fun InGameScreen(
                                     else HextechColors.WarningAmber
                                 )
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = FlashCalculator.formatClockMinSec(uiState.gameTimeSec),
                             style = TextStyle(
-                                fontSize = 19.sp,
+                                fontSize = 17.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = HextechColors.TextPrimary,
                                 fontFeatureSettings = "tnum"
@@ -207,7 +207,7 @@ fun InGameScreen(
                                 .background(HextechColors.HextechGold.copy(alpha = 0.2f))
                                 .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
                                 .clickable { onSyncClock55() }
-                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                                .padding(horizontal = 5.dp, vertical = 3.dp)
                         ) {
                             Text(
                                 text = "0:55",
@@ -219,22 +219,22 @@ fun InGameScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     val lookupId = uiState.lookupRiotId
                     if (lookupId != null) {
                         Box(
                             modifier = Modifier
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(9.dp))
                                 .background(HextechColors.SurfaceElevated)
-                                .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.55f), RoundedCornerShape(9.dp))
                                 .clickable { openOpggLivePage(context, lookupId) }
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "전적↗",
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = HextechColors.CosmicCyan
                             )
@@ -260,30 +260,30 @@ fun InGameScreen(
                     }
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(9.dp))
                             .background(micBg)
                             .border(
                                 width = if (uiState.isVoiceListening) 1.5.dp else 1.dp,
                                 color = micBorder,
-                                shape = RoundedCornerShape(10.dp)
+                                shape = RoundedCornerShape(9.dp)
                             )
                             .clickable { onToggleVoice() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(if (uiState.isVoiceListening) "🎙" else "🎤", fontSize = 15.sp)
+                        Text(if (uiState.isVoiceListening) "🎙" else "🎤", fontSize = 14.sp)
                     }
 
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(9.dp))
                             .background(HextechColors.SurfaceElevated)
-                            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(10.dp))
+                            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(9.dp))
                             .clickable { onCycleAlertMode() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(alertIcon, fontSize = 16.sp)
+                        Text(alertIcon, fontSize = 15.sp)
                     }
                 }
             }
@@ -423,8 +423,8 @@ fun InGameScreen(
                             val milestones = JungleTrackerEngine.campMilestones(jgChamp)
                             val badge = jgChamp?.let {
                                 val p = JungleDatabase.getProfile(it)
-                                "${p.archetype.badgeKo} · 윗${FlashCalculator.formatMinSec(milestones.topQuadrantSec)} · 5${FlashCalculator.formatMinSec(milestones.fiveCampSec)} · 6${FlashCalculator.formatMinSec(milestones.sixCampSec)}"
-                            } ?: "윗${FlashCalculator.formatMinSec(milestones.topQuadrantSec)} · 5캠${FlashCalculator.formatMinSec(milestones.fiveCampSec)} · 6캠${FlashCalculator.formatMinSec(milestones.sixCampSec)}"
+                                "${p.archetype.badgeKo} · 윗 ${FlashCalculator.formatMinSec(milestones.topQuadrantSec)} · 5캠 ${FlashCalculator.formatMinSec(milestones.fiveCampSec)} · 6캠 ${FlashCalculator.formatMinSec(milestones.sixCampSec)}"
+                            } ?: "윗 ${FlashCalculator.formatMinSec(milestones.topQuadrantSec)} · 5캠 ${FlashCalculator.formatMinSec(milestones.fiveCampSec)} · 6캠 ${FlashCalculator.formatMinSec(milestones.sixCampSec)}"
                             Text(
                                 text = badge,
                                 fontSize = 10.sp,

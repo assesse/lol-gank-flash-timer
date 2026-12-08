@@ -1,6 +1,7 @@
 package com.duorank.gankflashtimer.data
 
 import android.util.Base64
+import android.util.Log
 import com.duorank.gankflashtimer.domain.AdaptiveSpeechDetector
 import com.duorank.gankflashtimer.domain.EnemyRole
 import com.duorank.gankflashtimer.domain.EnemySlot
@@ -56,6 +57,8 @@ private data class AudioCommandItemJson(
     @SerializedName("action") val action: String? = null
 )
 
+class GeminiQuotaOrBillingException(val httpCode: Int, message: String) : IllegalStateException(message)
+
 class GeminiAudioCommandClient {
     private val gson = Gson()
     private val visionClient = GeminiVisionClient()
@@ -67,6 +70,10 @@ class GeminiAudioCommandClient {
 
     @Volatile
     private var cachedFlashModel: String? = null
+
+    fun setVerifiedWorkingModel(model: String?) {
+        cachedFlashModel = model?.trim()?.takeIf { it.isNotEmpty() }
+    }
 
     suspend fun recognizeCommands(
         apiKey: String,
@@ -82,24 +89,33 @@ class GeminiAudioCommandClient {
         val wavBytes = encodePcm16ToWav(normalizedPcm, AdaptiveSpeechDetector.SAMPLE_RATE)
         val base64Wav = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
 
-        var model = preferredModel?.trim()?.takeIf { it.isNotEmpty() } ?: cachedFlashModel
-        if (model.isNullOrBlank()) {
-            model = visionClient.resolveBestFlashModel(cleanKey)
-                .getOrDefault(GeminiVisionClient.FALLBACK_FLASH_MODEL)
-            cachedFlashModel = model
-        }
+        val resolvedAuto = if (cachedFlashModel == null && preferredModel.isNullOrBlank()) {
+            visionClient.resolveBestFlashModel(cleanKey).getOrNull()?.also { cachedFlashModel = it }
+        } else null
 
-        val firstAttempt = executeWithThinkingFallback(cleanKey, model, base64Wav, enemies)
-        if (firstAttempt.isSuccess) return@withContext firstAttempt
+        val candidates = buildList {
+            preferredModel?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+            cachedFlashModel?.let(::add)
+            resolvedAuto?.let(::add)
+            add("gemini-2.5-flash")
+            add("gemini-2.5-flash-lite")
+            add("gemini-2.0-flash")
+        }.distinct().take(4)
 
-        if (firstAttempt.exceptionOrNull() is HttpNotFoundException && model != GeminiVisionClient.FALLBACK_FLASH_MODEL) {
-            cachedFlashModel = null
-            val resolved = visionClient.resolveBestFlashModel(cleanKey)
-                .getOrDefault(GeminiVisionClient.FALLBACK_FLASH_MODEL)
-            cachedFlashModel = resolved
-            return@withContext executeWithThinkingFallback(cleanKey, resolved, base64Wav, enemies)
+        var lastFailure: Result<AudioCommandResult>? = null
+        for (candidate in candidates) {
+            val attempt = executeWithThinkingFallback(cleanKey, candidate, base64Wav, enemies)
+            if (attempt.isSuccess) {
+                cachedFlashModel = candidate
+                return@withContext attempt
+            }
+            lastFailure = attempt
+            val err = attempt.exceptionOrNull()
+            if (err !is HttpNotFoundException && err !is GeminiQuotaOrBillingException) {
+                return@withContext attempt
+            }
         }
-        firstAttempt
+        lastFailure ?: Result.failure(IllegalStateException("사용 가능한 Gemini 모델이 없습니다."))
     }
 
     private fun executeWithThinkingFallback(
@@ -184,16 +200,22 @@ class GeminiAudioCommandClient {
         return runCatching {
             client.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
-                if (resp.code == 400) {
-                    throw HttpBadRequestException("모델 $model 요청 오류 (HTTP 400): ${raw.replace("\n", " ").take(100)}")
-                }
-                if (resp.code == 404) {
-                    throw HttpNotFoundException("모델 $model 없음")
-                }
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException("Gemini 음성 인식 실패 (HTTP ${resp.code}): ${raw.replace("\n", " ").take(100)}")
+                    val errMsg = visionClient.extractGoogleErrorMessage(raw)
+                    runCatching {
+                        Log.w("GankTimer", "Audio generateContent model=$model HTTP=${resp.code} err=$errMsg")
+                    }
+                    when (resp.code) {
+                        400 -> throw HttpBadRequestException("모델 $model 요청 오류 (HTTP 400): $errMsg")
+                        404 -> throw HttpNotFoundException("모델 $model 없음")
+                        402, 403, 429 -> throw GeminiQuotaOrBillingException(resp.code, "HTTP ${resp.code} ($model): $errMsg")
+                        else -> throw IllegalStateException("Gemini 음성 인식 실패 (HTTP ${resp.code}): $errMsg")
+                    }
                 }
                 val text = extractResponseText(raw).ifBlank { "{}" }
+                runCatching {
+                    Log.i("GankTimer", "Audio generateContent model=$model HTTP=200 text=${text.take(120)}")
+                }
                 parseAudioCommandJson(text, enemies, modelUsed = model)
             }
         }

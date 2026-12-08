@@ -44,8 +44,9 @@ class MainActivity : ComponentActivity() {
     private var geminiAudioRecorder: GeminiAudioRecorder? = null
 
     private fun startBestVoiceEngine() {
-        val hasGeminiKey = viewModel.uiState.value.settings.geminiApiKey.isNotBlank()
-        if (hasGeminiKey) {
+        val st = viewModel.uiState.value
+        val useGeminiAudio = st.settings.geminiApiKey.isNotBlank() && !st.forceLocalVoiceFallback
+        if (useGeminiAudio) {
             voiceListener?.stop()
             geminiAudioRecorder?.start()
         } else {
@@ -72,6 +73,7 @@ class MainActivity : ComponentActivity() {
             isTtsSpeaking = { viewModel.isTtsSpeaking() },
             onHypotheses = viewModel::handleVoiceHypotheses,
             onStateChanged = viewModel::setVoiceListening,
+            onSpeechActiveChanged = viewModel::setVoiceSpeechActive,
             onError = { msg ->
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
@@ -168,6 +170,11 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(uiState.screen) {
                     if (uiState.screen != AppScreen.IN_GAME) {
                         stopAllVoiceEngines()
+                    }
+                }
+                LaunchedEffect(uiState.forceLocalVoiceFallback) {
+                    if (uiState.forceLocalVoiceFallback && uiState.isVoiceListening) {
+                        startBestVoiceEngine()
                     }
                 }
 

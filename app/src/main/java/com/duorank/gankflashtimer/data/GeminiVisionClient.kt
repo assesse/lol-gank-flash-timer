@@ -2,10 +2,12 @@ package com.duorank.gankflashtimer.data
 
 import android.graphics.Bitmap
 import android.util.Base64
+import android.util.Log
 import com.duorank.gankflashtimer.domain.Champion
 import com.duorank.gankflashtimer.domain.EnemyRole
 import com.duorank.gankflashtimer.domain.KoreanSearch
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.google.gson.annotations.SerializedName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -81,7 +83,10 @@ class GeminiVisionClient {
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    suspend fun resolveBestFlashModel(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun resolveBestFlashModel(apiKey: String): Result<String> =
+        listCandidateFlashModels(apiKey).map { it.firstOrNull() ?: FALLBACK_FLASH_MODEL }
+
+    suspend fun listCandidateFlashModels(apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("Gemini API 키를 입력하세요."))
@@ -99,12 +104,74 @@ class GeminiVisionClient {
                     throw IllegalStateException("Gemini 모델 조회 실패 (HTTP ${resp.code}): ${extractErrorSummary(body)}")
                 }
                 val parsed = gson.fromJson(body, ModelsListResponse::class.java)
-                pickBestFlashModel(parsed?.models.orEmpty())
+                orderCandidateFlashModels(parsed?.models.orEmpty())
             }
         }
     }
 
-    private fun pickBestFlashModel(models: List<ModelItem>): String {
+    suspend fun probeWorkingFlashModel(
+        apiKey: String,
+        preferredModel: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Gemini API 키를 입력하세요."))
+        }
+
+        val discovered = listCandidateFlashModels(cleanKey)
+            .getOrDefault(listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"))
+        val candidates = buildList {
+            preferredModel?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+            addAll(discovered)
+            add("gemini-2.5-flash")
+            add("gemini-2.5-flash-lite")
+            add("gemini-2.0-flash")
+        }.distinct().take(5)
+
+        val probeBody = gson.toJson(
+            mapOf(
+                "contents" to listOf(mapOf("parts" to listOf(mapOf("text" to "ok")))),
+                "generationConfig" to mapOf("maxOutputTokens" to 4)
+            )
+        ).toRequestBody("application/json; charset=utf-8".toMediaType())
+
+        var lastCode = 0
+        var lastModel = candidates.firstOrNull().orEmpty()
+        var lastErrMsg = "응답 없음"
+
+        for (candidate in candidates) {
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$candidate:generateContent?key=$cleanKey")
+                .post(probeBody)
+                .build()
+
+            try {
+                client.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    val msg = if (resp.isSuccessful) "OK" else extractGoogleErrorMessage(raw)
+                    runCatching {
+                        Log.i("GankTimer", "Probe model=$candidate -> HTTP ${resp.code}: $msg")
+                    }
+                    if (resp.isSuccessful) {
+                        return@withContext Result.success(candidate)
+                    }
+                    lastCode = resp.code
+                    lastModel = candidate
+                    lastErrMsg = msg
+                }
+            } catch (t: Throwable) {
+                lastModel = candidate
+                lastErrMsg = t.message ?: "네트워크 오류"
+                runCatching {
+                    Log.w("GankTimer", "Probe model=$candidate -> EXCEPTION: $lastErrMsg")
+                }
+            }
+        }
+
+        Result.failure(IllegalStateException("HTTP $lastCode ($lastModel): $lastErrMsg"))
+    }
+
+    private fun orderCandidateFlashModels(models: List<ModelItem>): List<String> {
         val candidates = models.mapNotNull { item ->
             val rawName = item.name?.removePrefix("models/") ?: return@mapNotNull null
             val methods = item.supportedGenerationMethods.orEmpty()
@@ -120,16 +187,27 @@ class GeminiVisionClient {
         }
 
         val preferred = listOf(
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-2.0-flash",
+            "gemini-2.0-flash-lite",
             "gemini-3.8-flash",
             "gemini-3.6-flash",
             "gemini-3-flash",
-            "gemini-2.5-flash"
+            "gemini-flash-latest"
         )
+        val ordered = linkedSetOf<String>()
         for (pref in preferred) {
-            candidates.firstOrNull { it.equals(pref, ignoreCase = true) }?.let { return it }
-            candidates.firstOrNull { it.startsWith(pref, ignoreCase = true) }?.let { return it }
+            candidates.filter { it.equals(pref, ignoreCase = true) }.forEach { ordered.add(it) }
+            candidates.filter { it.startsWith(pref, ignoreCase = true) }.forEach { ordered.add(it) }
         }
-        return candidates.maxOrNull() ?: FALLBACK_FLASH_MODEL
+        candidates.sortedDescending().forEach { ordered.add(it) }
+        if (ordered.isEmpty()) ordered.add(FALLBACK_FLASH_MODEL)
+        return ordered.toList()
+    }
+
+    private fun pickBestFlashModel(models: List<ModelItem>): String {
+        return orderCandidateFlashModels(models).firstOrNull() ?: FALLBACK_FLASH_MODEL
     }
 
     suspend fun analyzeLoadingScreen(
@@ -286,8 +364,24 @@ class GeminiVisionClient {
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
+    internal fun extractGoogleErrorMessage(raw: String): String {
+        val parsedMsg = runCatching {
+            val root = JsonParser.parseString(raw).asJsonObject
+            val errObj = root.getAsJsonObject("error") ?: return@runCatching null
+            val msg = errObj.get("message")?.asString?.trim().orEmpty()
+            val status = errObj.get("status")?.asString?.trim().orEmpty()
+            if (msg.isNotEmpty() && status.isNotEmpty()) {
+                "$msg [$status]"
+            } else {
+                msg.ifEmpty { status }
+            }
+        }.getOrNull()
+        return parsedMsg?.takeIf { it.isNotBlank() }
+            ?: raw.replace("\n", " ").trim().take(160)
+    }
+
     private fun extractErrorSummary(raw: String): String {
-        return raw.replace("\n", " ").take(120)
+        return extractGoogleErrorMessage(raw)
     }
 
     private class HttpNotFoundException(msg: String) : IllegalStateException(msg)

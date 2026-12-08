@@ -572,4 +572,20 @@ class DomainVerificationTest {
         assertTrue("Expected boosted peak >= 10000, got ${boosted[1]}", boosted[1] >= 10000)
         assertEquals((-boosted[1]).toShort(), boosted[2])
     }
+
+    @Test
+    fun googleErrorMessageParserExtractsReadableBillingReason() {
+        val raw402 = """
+            {
+              "error": {
+                "code": 402,
+                "message": "Your project spend limit has been reached.",
+                "status": "FAILED_PRECONDITION"
+              }
+            }
+        """.trimIndent()
+        val msg = GeminiVisionClient().extractGoogleErrorMessage(raw402)
+        assertTrue(msg.contains("Your project spend limit has been reached."))
+        assertTrue(msg.contains("FAILED_PRECONDITION"))
+    }
 }
