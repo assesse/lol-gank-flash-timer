@@ -14,6 +14,7 @@ import com.duorank.gankflashtimer.data.ScannedPlayer
 import com.duorank.gankflashtimer.data.SettingsStore
 import com.duorank.gankflashtimer.domain.AlertMode
 import com.duorank.gankflashtimer.domain.Champion
+import com.duorank.gankflashtimer.domain.ClearMilestone
 import com.duorank.gankflashtimer.domain.CosmicSource
 import com.duorank.gankflashtimer.domain.EnemyRole
 import com.duorank.gankflashtimer.domain.EnemySlot
@@ -26,6 +27,8 @@ import com.duorank.gankflashtimer.domain.JungleTrackerState
 import com.duorank.gankflashtimer.domain.KoreanSearch
 import com.duorank.gankflashtimer.domain.SightedZone
 import com.duorank.gankflashtimer.domain.TeamSide
+import com.duorank.gankflashtimer.domain.VoiceAction
+import com.duorank.gankflashtimer.domain.VoiceCommandParser
 import com.duorank.gankflashtimer.ui.AlertController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,7 +83,11 @@ data class MainUiState(
     val isTestingGemini: Boolean = false,
     val geminiTestStatus: String? = null,
     val isTestingRiot: Boolean = false,
-    val riotTestStatus: String? = null
+    val riotTestStatus: String? = null,
+
+    // Voice Command HUD State
+    val isVoiceListening: Boolean = false,
+    val lastVoiceFeedback: String? = null
 ) {
     val enemyJungler: Champion?
         get() = enemies.firstOrNull { it.role == EnemyRole.JG }?.champion
@@ -123,6 +130,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var gameClockBaseSec: Int = 0
     private var gameClockAnchorElapsedMs: Long = 0L
     private var lastAlertLevel: GankAlertLevel = GankAlertLevel.SAFE
+    private val firedMilestones = mutableSetOf<ClearMilestone>()
+    private val lastVoiceTriggerAtMs = mutableMapOf<Pair<EnemyRole, VoiceAction>, Long>()
+    private var voiceFeedbackSetAtMs: Long = 0L
+
+    fun isTtsSpeaking(): Boolean = alertController.isTtsSpeaking
+
+    fun setOnTtsSpeakingChanged(listener: ((Boolean) -> Unit)?) {
+        alertController.onSpeakingStateChanged = listener
+    }
 
     init {
         val loadedSettings = settingsStore.load()
@@ -194,17 +210,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
 
                 if (current.screen == AppScreen.IN_GAME && current.isGameClockRunning) {
-                    if (tracker.alertLevel == GankAlertLevel.DANGER &&
-                        lastAlertLevel != GankAlertLevel.DANGER
-                    ) {
-                        alertController.triggerGankDangerAlert(current.settings.alertMode)
-                    } else if (tracker.alertLevel == GankAlertLevel.APPROACHING &&
-                        lastAlertLevel == GankAlertLevel.SAFE
-                    ) {
-                        alertController.triggerGankApproachingAlert(current.settings.alertMode)
+                    val jgChamp = updatedEnemies.firstOrNull { it.role == EnemyRole.JG }?.champion
+                    val milestones = JungleTrackerEngine.campMilestones(jgChamp)
+                    val milestonePairs = listOf(
+                        ClearMilestone.TOP_QUADRANT_DONE to milestones.topQuadrantSec,
+                        ClearMilestone.FIVE_CAMP to milestones.fiveCampSec,
+                        ClearMilestone.SIX_CAMP to milestones.sixCampSec
+                    )
+                    var spokeMilestoneThisTick = false
+                    for ((milestone, sec) in milestonePairs) {
+                        if (milestone !in firedMilestones) {
+                            if (computedGameSec in sec..(sec + 4)) {
+                                firedMilestones.add(milestone)
+                                val speech = JungleTrackerEngine.milestoneVoiceText(milestone, current.enemyStartSide)
+                                alertController.speakShort(speech, current.settings.alertMode)
+                                spokeMilestoneThisTick = true
+                            } else if (computedGameSec > sec + 4) {
+                                // User jumped clock past this milestone: mark silently without speaking stale callout
+                                firedMilestones.add(milestone)
+                            }
+                        }
+                    }
+
+                    if (!spokeMilestoneThisTick) {
+                        if (tracker.alertLevel == GankAlertLevel.DANGER &&
+                            lastAlertLevel != GankAlertLevel.DANGER
+                        ) {
+                            alertController.triggerGankDangerAlert(current.settings.alertMode)
+                        } else if (tracker.alertLevel == GankAlertLevel.APPROACHING &&
+                            lastAlertLevel == GankAlertLevel.SAFE
+                        ) {
+                            alertController.triggerGankApproachingAlert(current.settings.alertMode)
+                        }
                     }
                 }
                 lastAlertLevel = tracker.alertLevel
+
+                val activeFeedback = if (current.lastVoiceFeedback != null &&
+                    (now - voiceFeedbackSetAtMs) <= 3200L
+                ) {
+                    current.lastVoiceFeedback
+                } else null
 
                 _uiState.update {
                     it.copy(
@@ -212,7 +258,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         gameTimeSec = computedGameSec,
                         enemies = updatedEnemies,
                         sightedZone = activeSighted,
-                        trackerState = tracker
+                        trackerState = tracker,
+                        lastVoiceFeedback = activeFeedback
                     )
                 }
             }
@@ -319,11 +366,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startGame() {
         lastAlertLevel = GankAlertLevel.SAFE
+        firedMilestones.clear()
         _uiState.update { it.copy(screen = AppScreen.IN_GAME) }
     }
 
     fun backToSetup() {
-        _uiState.update { it.copy(screen = AppScreen.SETUP) }
+        _uiState.update {
+            it.copy(
+                screen = AppScreen.SETUP,
+                isVoiceListening = false,
+                lastVoiceFeedback = null
+            )
+        }
     }
 
     fun toggleGameClock() {
@@ -383,6 +437,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         gameClockBaseSec = 0
         gameClockAnchorElapsedMs = now
         lastAlertLevel = GankAlertLevel.SAFE
+        firedMilestones.clear()
         _uiState.update { st ->
             st.copy(
                 gameTimeSec = 0,
@@ -541,6 +596,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testAlertSound(): Boolean {
         return alertController.triggerTestAlert(_uiState.value.settings.alertMode)
+    }
+
+    fun setVoiceListening(active: Boolean) {
+        _uiState.update { it.copy(isVoiceListening = active) }
+    }
+
+    fun showVoiceBanner(message: String) {
+        voiceFeedbackSetAtMs = SystemClock.elapsedRealtime()
+        _uiState.update { it.copy(lastVoiceFeedback = message) }
+    }
+
+    fun handleVoiceHypotheses(hypotheses: List<String>) {
+        val st = _uiState.value
+        if (st.screen != AppScreen.IN_GAME) return
+        val commands = VoiceCommandParser.parse(hypotheses, st.enemies)
+        if (commands.isEmpty()) return
+
+        val now = SystemClock.elapsedRealtime()
+        val appliedSummaries = mutableListOf<String>()
+
+        for (cmd in commands) {
+            val key = cmd.role to cmd.action
+            val prevAt = lastVoiceTriggerAtMs[key] ?: 0L
+            if (now - prevAt < 4000L) continue
+            lastVoiceTriggerAtMs[key] = now
+
+            when (cmd.action) {
+                VoiceAction.FLASH_DOWN -> {
+                    val slot = _uiState.value.enemies.firstOrNull { it.role == cmd.role }
+                    if (slot != null && !slot.isFlashOnCooldown) {
+                        if (!slot.hasFlashSpell) {
+                            toggleHasFlashSpell(cmd.role)
+                        }
+                        triggerFlash(cmd.role)
+                        appliedSummaries.add("${cmd.role.label} 노플")
+                    }
+                }
+                VoiceAction.FLASH_UP -> {
+                    val slot = _uiState.value.enemies.firstOrNull { it.role == cmd.role }
+                    if (slot != null && slot.isFlashOnCooldown) {
+                        cancelFlash(cmd.role)
+                        appliedSummaries.add("${cmd.role.label} 취소")
+                    }
+                }
+                VoiceAction.LUCIDITY_ON -> {
+                    val slot = _uiState.value.enemies.firstOrNull { it.role == cmd.role }
+                    if (slot != null && !slot.hasLucidityBoots) {
+                        toggleLucidityBoots(cmd.role)
+                        appliedSummaries.add("${cmd.role.label} 쿨감신")
+                    }
+                }
+            }
+        }
+
+        if (appliedSummaries.isNotEmpty()) {
+            alertController.triggerUiConfirm(_uiState.value.settings.alertMode)
+            showVoiceBanner("🎙 ${appliedSummaries.joinToString(" · ")}")
+        }
     }
 
     fun saveSettings(

@@ -34,10 +34,12 @@ import com.duorank.gankflashtimer.ui.HextechTheme
 import com.duorank.gankflashtimer.ui.InGameScreen
 import com.duorank.gankflashtimer.ui.SettingsSheet
 import com.duorank.gankflashtimer.ui.SetupScreen
+import com.duorank.gankflashtimer.ui.VoiceCommandListener
 import java.io.File
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
+    private var voiceListener: VoiceCommandListener? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,6 +48,20 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
+
+        val listener = VoiceCommandListener(
+            context = this,
+            isTtsSpeaking = { viewModel.isTtsSpeaking() },
+            onHypotheses = viewModel::handleVoiceHypotheses,
+            onStateChanged = viewModel::setVoiceListening,
+            onError = { msg ->
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+        )
+        voiceListener = listener
+        viewModel.setOnTtsSpeakingChanged { speaking ->
+            listener.setPausedForTts(speaking)
+        }
 
         setContent {
             HextechTheme {
@@ -108,6 +124,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val micPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    if (granted) {
+                        voiceListener?.start()
+                    } else {
+                        Toast.makeText(context, "음성 명령을 쓰려면 마이크 권한이 필요합니다.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+
+                LaunchedEffect(uiState.screen) {
+                    if (uiState.screen != AppScreen.IN_GAME) {
+                        voiceListener?.stop()
+                    }
+                }
+
                 when (uiState.screen) {
                     AppScreen.SETUP -> {
                         SetupScreen(
@@ -156,6 +188,21 @@ class MainActivity : ComponentActivity() {
                             onToggleLucidity = viewModel::toggleLucidityBoots,
                             onAssignChampion = viewModel::assignChampionToSlot,
                             onSwapRoles = viewModel::swapEnemyRoles,
+                            onToggleVoice = {
+                                if (uiState.isVoiceListening) {
+                                    voiceListener?.stop()
+                                } else {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        voiceListener?.start()
+                                    } else {
+                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            },
                             onCycleAlertMode = viewModel::cycleAlertMode
                         )
                     }
@@ -206,5 +253,17 @@ class MainActivity : ComponentActivity() {
                 MediaStore.Images.Media.getBitmap(contentResolver, uri)
             }
         }.getOrNull()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        voiceListener?.stop()
+    }
+
+    override fun onDestroy() {
+        viewModel.setOnTtsSpeakingChanged(null)
+        voiceListener?.destroy()
+        voiceListener = null
+        super.onDestroy()
     }
 }

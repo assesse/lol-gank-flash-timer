@@ -2,6 +2,18 @@ package com.duorank.gankflashtimer.domain
 
 data class MapPoint(val x: Float, val y: Float)
 
+enum class ClearMilestone {
+    TOP_QUADRANT_DONE,
+    FIVE_CAMP,
+    SIX_CAMP
+}
+
+data class CampMilestones(
+    val topQuadrantSec: Int,
+    val fiveCampSec: Int,
+    val sixCampSec: Int
+)
+
 data class JungleTrackerState(
     val alertLevel: GankAlertLevel,
     val statusHeadline: String,
@@ -21,6 +33,27 @@ object JungleTrackerEngine {
     val MID_LANE_POINT = MapPoint(0.50f, 0.50f)
 
     private const val APPROACHING_LEAD_SEC = 12
+    private const val DEFAULT_FULL_CLEAR_SEC = 168
+
+    fun campMilestones(champion: Champion?): CampMilestones {
+        val fullSec = champion?.let { JungleDatabase.getProfile(it).fullClearFinishSec } ?: DEFAULT_FULL_CLEAR_SEC
+        val clearDur = (fullSec - JungleDatabase.CAMP_SPAWN_SEC).coerceAtLeast(30)
+        val topQuadrantSec = JungleDatabase.CAMP_SPAWN_SEC + kotlin.math.round(clearDur * 0.50).toInt()
+        val fiveCampSec = JungleDatabase.CAMP_SPAWN_SEC + kotlin.math.round(clearDur * 0.83).toInt()
+        return CampMilestones(
+            topQuadrantSec = topQuadrantSec,
+            fiveCampSec = fiveCampSec,
+            sixCampSec = fullSec
+        )
+    }
+
+    fun milestoneVoiceText(milestone: ClearMilestone, startSide: EnemyStartSide): String = when (milestone) {
+        ClearMilestone.TOP_QUADRANT_DONE ->
+            if (startSide == EnemyStartSide.BOT_SIDE) "아랫캠프 끝" else "윗캠프 끝"
+        ClearMilestone.FIVE_CAMP -> "오캠 완료"
+        ClearMilestone.SIX_CAMP ->
+            if (startSide == EnemyStartSide.BOT_SIDE) "육캠 끝, 탑 쪽" else "육캠 끝, 바텀 조심"
+    }
 
     /**
      * Enemy Top-Side jungle buff coordinate (used for minimap tap hit-testing and markers)

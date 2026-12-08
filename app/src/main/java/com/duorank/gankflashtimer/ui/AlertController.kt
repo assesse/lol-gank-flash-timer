@@ -6,11 +6,17 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import com.duorank.gankflashtimer.domain.AlertMode
+import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.cos
@@ -24,23 +30,99 @@ internal data class NoteSpec(
 )
 
 class AlertController(context: Context) {
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val mgr = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+        val mgr = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
         mgr?.defaultVibrator
     } else {
         @Suppress("DEPRECATION")
-        context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
 
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "AlertAudioThread").apply { isDaemon = true }
     }
 
+    @Volatile
+    private var ttsReady = false
+
+    @Volatile
+    var isTtsSpeaking: Boolean = false
+        private set
+
+    var onSpeakingStateChanged: ((Boolean) -> Unit)? = null
+
+    private var tts: TextToSpeech? = null
+
+    init {
+        initTts()
+    }
+
+    private fun initTts() {
+        runCatching {
+            tts = TextToSpeech(appContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    val engine = tts ?: return@TextToSpeech
+                    val res = engine.setLanguage(Locale.KOREAN)
+                    engine.setSpeechRate(1.18f)
+                    engine.setPitch(1.02f)
+                    engine.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            isTtsSpeaking = true
+                            mainHandler.post { onSpeakingStateChanged?.invoke(true) }
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            isTtsSpeaking = false
+                            mainHandler.postDelayed({ onSpeakingStateChanged?.invoke(false) }, 350L)
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            isTtsSpeaking = false
+                            mainHandler.post { onSpeakingStateChanged?.invoke(false) }
+                        }
+                    })
+                    ttsReady = (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED)
+                }
+            }
+        }
+    }
+
     fun isMediaVolumeAudible(): Boolean {
         val am = audioManager ?: return true
         return am.getStreamVolume(AudioManager.STREAM_MUSIC) > 0
+    }
+
+    fun speakShort(text: String, mode: AlertMode, vibrate: Boolean = true) {
+        if (mode == AlertMode.VISUAL_ONLY) return
+        if (vibrate) {
+            vibratePattern(longArrayOf(0, 70))
+        }
+        if (mode != AlertMode.SOUND_VIBRATE) return
+
+        if (ttsReady) {
+            val engine = tts
+            if (engine != null) {
+                val params = Bundle().apply {
+                    putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+                }
+                val id = "camp_${System.currentTimeMillis()}"
+                engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, id)
+                return
+            }
+        }
+        // Fallback chime if TTS engine isn't ready yet
+        playNotesAsync(listOf(NoteSpec(880.0, 100, 40), NoteSpec(1046.50, 130, 0)))
     }
 
     fun triggerGankDangerAlert(mode: AlertMode) {
@@ -94,6 +176,9 @@ class AlertController(context: Context) {
     fun triggerTestAlert(mode: AlertMode): Boolean {
         val targetMode = if (mode == AlertMode.VISUAL_ONLY) AlertMode.SOUND_VIBRATE else mode
         triggerGankDangerAlert(targetMode)
+        mainHandler.postDelayed({
+            speakShort("육캠 끝, 바텀 조심", targetMode, vibrate = false)
+        }, 500L)
         return isMediaVolumeAudible()
     }
 
@@ -161,6 +246,11 @@ class AlertController(context: Context) {
 
     fun release() {
         runCatching { executor.shutdownNow() }
+        runCatching {
+            tts?.stop()
+            tts?.shutdown()
+        }
+        tts = null
     }
 
     companion object {
@@ -195,7 +285,6 @@ class AlertController(context: Context) {
                         }
                         else -> 1.0
                     }
-                    // Fundamental + light 2nd harmonic for crisp phone speaker audibility
                     val t = i.toDouble() / sampleRate
                     val wave = 0.82 * sin(twoPiF * t) + 0.18 * sin(2.0 * twoPiF * t)
                     out[cursor + i] = (wave * env * 22000.0).roundToInt().toShort()

@@ -2,7 +2,7 @@
 
 리그 오브 레전드 듀오 랭크(원딜·서폿 바텀 듀오 등)를 위한 **바텀 갱 타이밍 레이더 & 적군 5인 점멸 타이머** Android 애플리케이션입니다.
 
-> 📲 **스마트폰에서 바로 다운로드하기**: [최신 릴리스 (v1.0.1)](https://github.com/assesse/lol-gank-flash-timer/releases/latest) · [lol-gank-flash-timer.apk 직접 다운로드](https://github.com/assesse/lol-gank-flash-timer/releases/download/v1.0.1/lol-gank-flash-timer.apk)
+> 📲 **스마트폰에서 바로 다운로드하기**: [최신 릴리스 (v1.0.2)](https://github.com/assesse/lol-gank-flash-timer/releases/latest) · [lol-gank-flash-timer.apk 직접 다운로드](https://github.com/assesse/lol-gank-flash-timer/releases/download/v1.0.2/lol-gank-flash-timer.apk)
 
 ---
 

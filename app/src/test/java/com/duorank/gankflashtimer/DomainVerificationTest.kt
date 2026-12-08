@@ -5,8 +5,10 @@ import com.duorank.gankflashtimer.data.GeminiVisionClient
 import com.duorank.gankflashtimer.data.RiotSpectatorClient
 import com.duorank.gankflashtimer.data.SettingsStore
 import com.duorank.gankflashtimer.domain.Champion
+import com.duorank.gankflashtimer.domain.ClearMilestone
 import com.duorank.gankflashtimer.domain.CosmicSource
 import com.duorank.gankflashtimer.domain.EnemyRole
+import com.duorank.gankflashtimer.domain.EnemySlot
 import com.duorank.gankflashtimer.domain.EnemyStartSide
 import com.duorank.gankflashtimer.domain.FlashCalculator
 import com.duorank.gankflashtimer.domain.GankAlertLevel
@@ -16,6 +18,8 @@ import com.duorank.gankflashtimer.domain.KoreanSearch
 import com.duorank.gankflashtimer.domain.RoleCandidate
 import com.duorank.gankflashtimer.domain.RoleClassifier
 import com.duorank.gankflashtimer.domain.TeamSide
+import com.duorank.gankflashtimer.domain.VoiceAction
+import com.duorank.gankflashtimer.domain.VoiceCommandParser
 import com.duorank.gankflashtimer.ui.AlertController
 import com.duorank.gankflashtimer.ui.NoteSpec
 import org.junit.Assert.assertEquals
@@ -199,6 +203,74 @@ class DomainVerificationTest {
         val maxAbs = samples.maxOf { kotlin.math.abs(it.toInt()) }
         assertTrue("Expected audible PCM peak > 15000, got $maxAbs", maxAbs > 15000)
         assertEquals(0, samples.first().toInt())
+    }
+
+    @Test
+    fun campMilestonesAndVoiceTextsAreAccurateFor2026Season() {
+        val champs = loadBundledChampions()
+        val zaahen = champs.first { it.id == "Zaahen" }
+        val karthus = champs.first { it.id == "Karthus" }
+
+        val zMs = JungleTrackerEngine.campMilestones(zaahen)
+        assertTrue(zMs.topQuadrantSec in 105..120)
+        assertTrue(zMs.fiveCampSec in 140..155)
+        assertEquals(168, zMs.sixCampSec)
+        assertTrue(zMs.topQuadrantSec < zMs.fiveCampSec && zMs.fiveCampSec < zMs.sixCampSec)
+
+        val kMs = JungleTrackerEngine.campMilestones(karthus)
+        assertTrue(kMs.topQuadrantSec < zMs.topQuadrantSec)
+        assertEquals(146, kMs.sixCampSec)
+
+        assertEquals("윗캠프 끝", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.TOP_QUADRANT_DONE, EnemyStartSide.TOP_SIDE))
+        assertEquals("아랫캠프 끝", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.TOP_QUADRANT_DONE, EnemyStartSide.BOT_SIDE))
+        assertEquals("오캠 완료", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.FIVE_CAMP, EnemyStartSide.UNKNOWN))
+        assertEquals("육캠 끝, 바텀 조심", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.SIX_CAMP, EnemyStartSide.UNKNOWN))
+        assertEquals("육캠 끝, 탑 쪽", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.SIX_CAMP, EnemyStartSide.BOT_SIDE))
+    }
+
+    @Test
+    fun voiceCommandParserHandlesKoreanCallsFuzzySttAndRejectsChatter() {
+        val champs = loadBundledChampions()
+        fun slot(role: EnemyRole, id: String) = EnemySlot(role = role, champion = champs.first { it.id == id })
+        val enemies = listOf(
+            slot(EnemyRole.TOP, "Mordekaiser"),
+            slot(EnemyRole.JG, "Zaahen"),
+            slot(EnemyRole.MID, "Ahri"),
+            slot(EnemyRole.BOT, "Jinx"),
+            slot(EnemyRole.SUP, "Thresh")
+        )
+
+        // Role callouts & STT variants
+        val botNoFlash = VoiceCommandParser.parse(listOf("원딜 높을"), enemies)
+        assertEquals(1, botNoFlash.size)
+        assertEquals(EnemyRole.BOT, botNoFlash[0].role)
+        assertEquals(VoiceAction.FLASH_DOWN, botNoFlash[0].action)
+
+        // Multi-target callout
+        val duoNoFlash = VoiceCommandParser.parse(listOf("원딜 서폿 노플"), enemies)
+        assertEquals(listOf(EnemyRole.BOT, EnemyRole.SUP), duoNoFlash.map { it.role })
+        assertTrue(duoNoFlash.all { it.action == VoiceAction.FLASH_DOWN })
+
+        // Champion & fuzzy STT ("자연 노플" -> Zaahen JG, "쓰레시 노풀" -> Thresh SUP)
+        val zaahenCall = VoiceCommandParser.parse(listOf("자연 노플"), enemies)
+        assertEquals(EnemyRole.JG, zaahenCall.single().role)
+
+        val threshCall = VoiceCommandParser.parse(listOf("쓰레시 노풀"), enemies)
+        assertEquals(EnemyRole.SUP, threshCall.single().role)
+
+        // Cancel & Lucidity Boots
+        val cancelBot = VoiceCommandParser.parse(listOf("원딜 온플"), enemies)
+        assertEquals(VoiceAction.FLASH_UP, cancelBot.single().action)
+        assertEquals(EnemyRole.BOT, cancelBot.single().role)
+
+        val bootsSup = VoiceCommandParser.parse(listOf("서폿 쿨감신"), enemies)
+        assertEquals(VoiceAction.LUCIDITY_ON, bootsSup.single().action)
+        assertEquals(EnemyRole.SUP, bootsSup.single().role)
+
+        // Normal duo chatter & TTS playback must produce zero commands
+        assertTrue(VoiceCommandParser.parse(listOf("바텀 뒤로 빠져"), enemies).isEmpty())
+        assertTrue(VoiceCommandParser.parse(listOf("육캠 끝, 바텀 조심"), enemies).isEmpty())
+        assertTrue(VoiceCommandParser.parse(listOf("용 치자"), enemies).isEmpty())
     }
 
     @Test

@@ -57,6 +57,7 @@ import com.duorank.gankflashtimer.domain.EnemyStartSide
 import com.duorank.gankflashtimer.domain.FlashCalculator
 import com.duorank.gankflashtimer.domain.GankAlertLevel
 import com.duorank.gankflashtimer.domain.JungleDatabase
+import com.duorank.gankflashtimer.domain.JungleTrackerEngine
 import com.duorank.gankflashtimer.domain.SightedZone
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -77,6 +78,7 @@ fun InGameScreen(
     onToggleLucidity: (EnemyRole) -> Unit,
     onAssignChampion: (EnemyRole, Champion) -> Unit,
     onSwapRoles: (EnemyRole, EnemyRole) -> Unit,
+    onToggleVoice: () -> Unit,
     onCycleAlertMode: () -> Unit
 ) {
     val context = LocalContext.current
@@ -239,6 +241,25 @@ fun InGameScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (uiState.isVoiceListening) HextechColors.SafeEmerald.copy(alpha = 0.24f)
+                                else HextechColors.SurfaceElevated
+                            )
+                            .border(
+                                width = if (uiState.isVoiceListening) 1.5.dp else 1.dp,
+                                color = if (uiState.isVoiceListening) HextechColors.SafeEmerald else HextechColors.BorderSubtle,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable { onToggleVoice() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (uiState.isVoiceListening) "🎙" else "🎤", fontSize = 15.sp)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(HextechColors.SurfaceElevated)
                             .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(10.dp))
                             .clickable { onCycleAlertMode() },
@@ -250,10 +271,14 @@ fun InGameScreen(
             }
 
             // 2. Upper Tactical Panel: Side-by-Side Minimap + Bot Gank Radar
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(tacticalHeight)
+            ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
                     .clip(RoundedCornerShape(16.dp))
                     .background(panelBgColor)
                     .border(
@@ -303,13 +328,14 @@ fun InGameScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val milestones = JungleTrackerEngine.campMilestones(jgChamp)
                             val badge = jgChamp?.let {
                                 val p = JungleDatabase.getProfile(it)
-                                "${p.archetype.badgeKo} · ${FlashCalculator.formatMinSec(p.fullClearFinishSec)}"
-                            } ?: "기본 2:48 기준"
+                                "${p.archetype.badgeKo} · 윗${FlashCalculator.formatMinSec(milestones.topQuadrantSec)} · 5${FlashCalculator.formatMinSec(milestones.fiveCampSec)} · 6${FlashCalculator.formatMinSec(milestones.sixCampSec)}"
+                            } ?: "윗${FlashCalculator.formatMinSec(milestones.topQuadrantSec)} · 5캠${FlashCalculator.formatMinSec(milestones.fiveCampSec)} · 6캠${FlashCalculator.formatMinSec(milestones.sixCampSec)}"
                             Text(
                                 text = badge,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 color = HextechColors.TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -400,6 +426,26 @@ fun InGameScreen(
                         }
                     }
                 }
+            }
+
+            if (uiState.lastVoiceFeedback != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xE60B1726))
+                        .border(1.dp, HextechColors.SafeEmerald, RoundedCornerShape(20.dp))
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = uiState.lastVoiceFeedback,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.SafeEmerald
+                    )
+                }
+            }
             }
 
             // 3. Five Enemy Flash Timer Cards (TOP, JG, MID, BOT, SUP — ZERO SCROLL)
