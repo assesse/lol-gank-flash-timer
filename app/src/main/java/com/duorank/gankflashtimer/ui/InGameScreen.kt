@@ -237,17 +237,26 @@ fun InGameScreen(
                         AlertMode.VIBRATE_ONLY -> "📳"
                         AlertMode.VISUAL_ONLY -> "🔇"
                     }
+                    val micBg = when {
+                        uiState.isVoiceSpeechActive || uiState.isAnalyzingVoice ->
+                            HextechColors.CosmicCyan.copy(alpha = 0.28f)
+                        uiState.isVoiceListening ->
+                            HextechColors.SafeEmerald.copy(alpha = 0.22f)
+                        else -> HextechColors.SurfaceElevated
+                    }
+                    val micBorder = when {
+                        uiState.isVoiceSpeechActive || uiState.isAnalyzingVoice -> HextechColors.CosmicCyan
+                        uiState.isVoiceListening -> HextechColors.SafeEmerald
+                        else -> HextechColors.BorderSubtle
+                    }
                     Box(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (uiState.isVoiceListening) HextechColors.SafeEmerald.copy(alpha = 0.24f)
-                                else HextechColors.SurfaceElevated
-                            )
+                            .background(micBg)
                             .border(
                                 width = if (uiState.isVoiceListening) 1.5.dp else 1.dp,
-                                color = if (uiState.isVoiceListening) HextechColors.SafeEmerald else HextechColors.BorderSubtle,
+                                color = micBorder,
                                 shape = RoundedCornerShape(10.dp)
                             )
                             .clickable { onToggleVoice() },
@@ -428,21 +437,29 @@ fun InGameScreen(
                 }
             }
 
-            if (uiState.lastVoiceFeedback != null) {
+            val pillText = uiState.lastVoiceFeedback ?: when {
+                uiState.isAnalyzingVoice -> "🎙 음성 인식 중..."
+                uiState.isVoiceSpeechActive -> "🎙 듣는 중..."
+                else -> null
+            }
+            if (pillText != null) {
+                val pillColor = if (uiState.lastVoiceFeedback != null) HextechColors.SafeEmerald else HextechColors.CosmicCyan
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 8.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(Color(0xE60B1726))
-                        .border(1.dp, HextechColors.SafeEmerald, RoundedCornerShape(20.dp))
+                        .border(1.dp, pillColor, RoundedCornerShape(20.dp))
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = uiState.lastVoiceFeedback,
+                        text = pillText,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = HextechColors.SafeEmerald
+                        color = pillColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

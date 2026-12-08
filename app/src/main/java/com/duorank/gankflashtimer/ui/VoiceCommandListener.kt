@@ -28,6 +28,18 @@ class VoiceCommandListener(
         }
     }
 
+    private val watchdogRunnable = Runnable {
+        if (shouldListen && !pausedForTts) {
+            // Reset stuck SpeechRecognizer session caused by continuous PC방 background noise
+            runCatching {
+                recognizer?.cancel()
+                recognizer?.destroy()
+            }
+            recognizer = null
+            beginSession()
+        }
+    }
+
     fun start() {
         mainHandler.post {
             if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
@@ -46,6 +58,7 @@ class VoiceCommandListener(
         mainHandler.post {
             shouldListen = false
             mainHandler.removeCallbacks(restartRunnable)
+            mainHandler.removeCallbacks(watchdogRunnable)
             runCatching { recognizer?.cancel() }
             onStateChanged(false)
         }
@@ -57,6 +70,7 @@ class VoiceCommandListener(
             if (!shouldListen) return@post
             if (paused) {
                 mainHandler.removeCallbacks(restartRunnable)
+                mainHandler.removeCallbacks(watchdogRunnable)
                 runCatching { recognizer?.cancel() }
             } else {
                 scheduleRestart(250L)
@@ -68,6 +82,7 @@ class VoiceCommandListener(
         mainHandler.post {
             shouldListen = false
             mainHandler.removeCallbacks(restartRunnable)
+            mainHandler.removeCallbacks(watchdogRunnable)
             runCatching {
                 recognizer?.cancel()
                 recognizer?.destroy()
@@ -98,6 +113,7 @@ class VoiceCommandListener(
                 }
 
                 override fun onResults(results: Bundle?) {
+                    mainHandler.removeCallbacks(watchdogRunnable)
                     if (!shouldListen) return
                     if (!pausedForTts && !isTtsSpeaking()) {
                         val list = results
@@ -112,6 +128,7 @@ class VoiceCommandListener(
                 }
 
                 override fun onError(error: Int) {
+                    mainHandler.removeCallbacks(watchdogRunnable)
                     if (!shouldListen) return
                     when (error) {
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
@@ -150,8 +167,12 @@ class VoiceCommandListener(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ko-KR")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
         }
+        mainHandler.removeCallbacks(watchdogRunnable)
+        mainHandler.postDelayed(watchdogRunnable, 9000L)
         runCatching { recognizer?.startListening(intent) }
             .onFailure { scheduleRestart(600L) }
     }

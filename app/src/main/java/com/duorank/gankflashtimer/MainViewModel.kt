@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.duorank.gankflashtimer.data.AppSettings
 import com.duorank.gankflashtimer.data.ChampionRepository
+import com.duorank.gankflashtimer.data.GeminiAudioCommandClient
 import com.duorank.gankflashtimer.data.GeminiTtsClient
 import com.duorank.gankflashtimer.data.GeminiVisionClient
 import com.duorank.gankflashtimer.data.LoadingScanResult
@@ -29,6 +30,7 @@ import com.duorank.gankflashtimer.domain.JungleDatabase
 import com.duorank.gankflashtimer.domain.JungleTrackerEngine
 import com.duorank.gankflashtimer.domain.JungleTrackerState
 import com.duorank.gankflashtimer.domain.KoreanSearch
+import com.duorank.gankflashtimer.domain.ParsedVoiceCommand
 import com.duorank.gankflashtimer.domain.SightedZone
 import com.duorank.gankflashtimer.domain.TeamSide
 import com.duorank.gankflashtimer.domain.VoiceAction
@@ -94,6 +96,8 @@ data class MainUiState(
 
     // Voice Command & TTS Generation State
     val isVoiceListening: Boolean = false,
+    val isVoiceSpeechActive: Boolean = false,
+    val isAnalyzingVoice: Boolean = false,
     val lastVoiceFeedback: String? = null,
     val isGeneratingVoices: Boolean = false,
     val voiceGenStatus: String? = null
@@ -130,6 +134,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsStore = SettingsStore(application)
     private val geminiClient = GeminiVisionClient()
     private val geminiTtsClient = GeminiTtsClient()
+    private val geminiAudioClient = GeminiAudioCommandClient()
     private val riotClient = RiotSpectatorClient()
     private val alertController = AlertController(application)
 
@@ -431,6 +436,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 screen = AppScreen.SETUP,
                 isVoiceListening = false,
+                isVoiceSpeechActive = false,
+                isAnalyzingVoice = false,
                 lastVoiceFeedback = null
             )
         }
@@ -533,8 +540,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun triggerFlash(role: EnemyRole) {
+    fun triggerFlash(role: EnemyRole, castElapsedOverrideMs: Long? = null) {
         val now = SystemClock.elapsedRealtime()
+        val effectiveCastMs = castElapsedOverrideMs?.coerceAtMost(now) ?: now
+        val lateOffsetSec = ((now - effectiveCastMs) / 1000L).toInt().coerceAtLeast(0)
         _uiState.update { st ->
             val slot = st.enemies.firstOrNull { it.role == role } ?: return@update st
             if (!slot.hasFlashSpell) {
@@ -549,22 +558,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Auto-start game clock if it was still sitting idle at 0:00
             val shouldStartClock = !st.isGameClockRunning && st.gameTimeSec == 0
             if (shouldStartClock) {
-                gameClockBaseSec = 0
+                gameClockBaseSec = lateOffsetSec
                 gameClockAnchorElapsedMs = now
             }
 
             val eventId = nextFlashEventId++
+            val castGameSec = (st.gameTimeSec - lateOffsetSec).coerceAtLeast(0)
             val updated = st.enemies.map {
                 if (it.role == role) {
                     it.copy(
-                        flashCastElapsedMs = now,
-                        flashCastGameSec = st.gameTimeSec,
+                        flashCastElapsedMs = effectiveCastMs,
+                        flashCastGameSec = castGameSec,
                         flashEventId = eventId
                     )
                 } else it
             }
             st.copy(
                 enemies = updated,
+                gameTimeSec = if (shouldStartClock) lateOffsetSec else st.gameTimeSec,
                 isGameClockRunning = if (shouldStartClock) true else st.isGameClockRunning
             )
         }
@@ -846,7 +857,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setVoiceListening(active: Boolean) {
-        _uiState.update { it.copy(isVoiceListening = active) }
+        _uiState.update {
+            it.copy(
+                isVoiceListening = active,
+                isVoiceSpeechActive = if (active) it.isVoiceSpeechActive else false,
+                isAnalyzingVoice = if (active) it.isAnalyzingVoice else false
+            )
+        }
+    }
+
+    fun setVoiceSpeechActive(active: Boolean) {
+        _uiState.update { it.copy(isVoiceSpeechActive = active) }
     }
 
     fun showVoiceBanner(message: String) {
@@ -854,12 +875,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(lastVoiceFeedback = message) }
     }
 
+    fun handleCapturedAudioUtterance(pcmSamples: ShortArray, utteranceStartElapsedMs: Long) {
+        val st = _uiState.value
+        if (st.screen != AppScreen.IN_GAME) return
+        val geminiKey = st.settings.geminiApiKey.trim()
+        if (geminiKey.isEmpty()) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAnalyzingVoice = true) }
+            val result = geminiAudioClient.recognizeCommands(
+                apiKey = geminiKey,
+                preferredModel = st.settings.geminiModel,
+                pcmSamples = pcmSamples,
+                enemies = _uiState.value.enemies
+            )
+            _uiState.update { it.copy(isAnalyzingVoice = false) }
+            result.onSuccess { audioRes ->
+                if (audioRes.commands.isNotEmpty()) {
+                    applyParsedVoiceCommands(
+                        commands = audioRes.commands,
+                        heardPreview = audioRes.heardText,
+                        castElapsedOverrideMs = utteranceStartElapsedMs
+                    )
+                }
+            }
+        }
+    }
+
     fun handleVoiceHypotheses(hypotheses: List<String>) {
         val st = _uiState.value
         if (st.screen != AppScreen.IN_GAME) return
         val commands = VoiceCommandParser.parse(hypotheses, st.enemies)
         if (commands.isEmpty()) return
+        applyParsedVoiceCommands(
+            commands = commands,
+            heardPreview = commands.firstOrNull()?.matchedLabel,
+            castElapsedOverrideMs = null
+        )
+    }
 
+    private fun applyParsedVoiceCommands(
+        commands: List<ParsedVoiceCommand>,
+        heardPreview: String?,
+        castElapsedOverrideMs: Long?
+    ) {
         val now = SystemClock.elapsedRealtime()
         val appliedSummaries = mutableListOf<String>()
 
@@ -876,22 +935,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (!slot.hasFlashSpell) {
                             toggleHasFlashSpell(cmd.role)
                         }
-                        triggerFlash(cmd.role)
-                        appliedSummaries.add("${cmd.role.label} 노플")
+                        triggerFlash(cmd.role, castElapsedOverrideMs)
+                        appliedSummaries.add("${cmd.role.spokenKo} 노플")
                     }
                 }
                 VoiceAction.FLASH_UP -> {
                     val slot = _uiState.value.enemies.firstOrNull { it.role == cmd.role }
                     if (slot != null && slot.isFlashOnCooldown) {
                         cancelFlash(cmd.role)
-                        appliedSummaries.add("${cmd.role.label} 취소")
+                        appliedSummaries.add("${cmd.role.spokenKo} 취소")
                     }
                 }
                 VoiceAction.LUCIDITY_ON -> {
                     val slot = _uiState.value.enemies.firstOrNull { it.role == cmd.role }
                     if (slot != null && !slot.hasLucidityBoots) {
                         toggleLucidityBoots(cmd.role)
-                        appliedSummaries.add("${cmd.role.label} 쿨감신")
+                        appliedSummaries.add("${cmd.role.spokenKo} 쿨감신")
                     }
                 }
             }
@@ -899,7 +958,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (appliedSummaries.isNotEmpty()) {
             alertController.triggerUiConfirm(_uiState.value.settings.alertMode)
-            showVoiceBanner("🎙 ${appliedSummaries.joinToString(" · ")}")
+            val prefix = heardPreview?.takeIf { it.isNotBlank() }?.let { "\"$it\" → " }.orEmpty()
+            showVoiceBanner("🎙 $prefix${appliedSummaries.joinToString(" · ")}")
         }
     }
 

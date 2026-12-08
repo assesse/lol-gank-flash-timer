@@ -1,10 +1,12 @@
 package com.duorank.gankflashtimer
 
 import com.duorank.gankflashtimer.data.ChampionRepository
+import com.duorank.gankflashtimer.data.GeminiAudioCommandClient
 import com.duorank.gankflashtimer.data.GeminiTtsClient
 import com.duorank.gankflashtimer.data.GeminiVisionClient
 import com.duorank.gankflashtimer.data.RiotSpectatorClient
 import com.duorank.gankflashtimer.data.SettingsStore
+import com.duorank.gankflashtimer.domain.AdaptiveSpeechDetector
 import com.duorank.gankflashtimer.domain.Champion
 import com.duorank.gankflashtimer.domain.ClearMilestone
 import com.duorank.gankflashtimer.domain.CosmicSource
@@ -301,6 +303,79 @@ class DomainVerificationTest {
         val mp3s = rawDir.listFiles { f -> f.extension == "mp3" }.orEmpty()
         assertEquals(34, mp3s.size)
         assertTrue(mp3s.all { it.length() > 3000L })
+    }
+
+    @Test
+    fun adaptiveSpeechDetectorIgnoresPcBangClicksAndCapturesVoice() {
+        val detector = AdaptiveSpeechDetector()
+        fun frameWithRms(amp: Short): ShortArray = ShortArray(AdaptiveSpeechDetector.FRAME_SIZE) { i ->
+            if (i % 2 == 0) amp else (-amp).toShort()
+        }
+
+        // 2 seconds (100 frames) of steady PC방 ambient music (RMS 700) -> 0 triggers
+        repeat(100) {
+            assertEquals(null, detector.processFrame(frameWithRms(700)))
+        }
+        // Sharp 40ms mechanical keyboard click spike (2 frames of RMS 3200) -> 0 triggers!
+        repeat(2) {
+            assertEquals(null, detector.processFrame(frameWithRms(3200)))
+        }
+        repeat(20) {
+            assertEquals(null, detector.processFrame(frameWithRms(700)))
+        }
+        assertFalse(detector.isSpeaking)
+
+        // Sustained 900ms human speech ("이즈 노플", 45 frames at RMS 3200) followed by 600ms quiet tail (30 frames)
+        var captured = null as com.duorank.gankflashtimer.domain.CompletedUtterance?
+        repeat(45) {
+            val res = detector.processFrame(frameWithRms(3200))
+            if (res != null) captured = res
+        }
+        assertTrue(detector.isSpeaking)
+        repeat(30) {
+            val res = detector.processFrame(frameWithRms(600))
+            if (res != null) captured = res
+        }
+        assertNotNull("Expected sustained speech over PC방 noise to be captured", captured)
+        assertTrue("Expected >= 1300ms including 500ms pre-roll, got ${captured!!.durationMs}ms", captured!!.durationMs >= 1300L)
+    }
+
+    @Test
+    fun pcBangVoiceCallsAndGeminiAudioJsonParseAccurately() {
+        val champs = loadBundledChampions()
+        fun slot(role: EnemyRole, id: String) = EnemySlot(role = role, champion = champs.first { it.id == id })
+        val enemies = listOf(
+            slot(EnemyRole.TOP, "Mordekaiser"),
+            slot(EnemyRole.JG, "Zaahen"),
+            slot(EnemyRole.MID, "Ahri"),
+            slot(EnemyRole.BOT, "Ezreal"),
+            slot(EnemyRole.SUP, "Thresh")
+        )
+
+        // Exact user recordings & common Korean STT mishearings
+        assertEquals(listOf(EnemyRole.JG), VoiceCommandParser.parse(listOf("정글 노플"), enemies).map { it.role })
+        assertEquals(listOf(EnemyRole.JG), VoiceCommandParser.parse(listOf("정글로 풀"), enemies).map { it.role })
+        assertEquals(listOf(EnemyRole.JG), VoiceCommandParser.parse(listOf("정글 오픈"), enemies).map { it.role })
+        assertEquals(listOf(EnemyRole.JG, EnemyRole.MID), VoiceCommandParser.parse(listOf("상대 미드 정글 노플"), enemies).map { it.role })
+        assertEquals(listOf(EnemyRole.BOT), VoiceCommandParser.parse(listOf("이즈 노플"), enemies).map { it.role })
+        assertEquals(listOf(EnemyRole.BOT), VoiceCommandParser.parse(listOf("이준호 풀"), enemies).map { it.role })
+        assertTrue(VoiceCommandParser.parse(listOf("바텀 풀캠 조심"), enemies).isEmpty())
+
+        // Gemini Audio JSON parser
+        val audioClient = GeminiAudioCommandClient()
+        val parsed = audioClient.parseAudioCommandJson(
+            """{"heard":"상대 미드 정글 노플","commands":[{"role":"MID","action":"FLASH_DOWN"},{"role":"JG","action":"FLASH_DOWN"}]}""",
+            enemies
+        )
+        assertEquals("상대 미드 정글 노플", parsed.heardText)
+        assertEquals(listOf(EnemyRole.MID, EnemyRole.JG), parsed.commands.map { it.role })
+        assertTrue(parsed.commands.all { it.action == VoiceAction.FLASH_DOWN })
+
+        val chatter = audioClient.parseAudioCommandJson(
+            """{"heard":"아 까비","commands":[]}""",
+            enemies
+        )
+        assertTrue(chatter.commands.isEmpty())
     }
 
     @Test

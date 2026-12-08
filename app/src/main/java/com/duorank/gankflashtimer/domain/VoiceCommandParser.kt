@@ -26,7 +26,10 @@ object VoiceCommandParser {
     )
 
     private val FLASH_DOWN_TRIGGERS = listOf(
-        "노플", "노풀", "높을", "노블", "너플", "로플", "노폴", "노프", "노플래", "노플레",
+        "노플래시", "노플레시", "노플", "노풀", "노 풀", "높을", "높음", "노블", "너플", "로플", "로 풀", "로 플", "로풀",
+        "호풀", "호 풀", "호플", "호 플", "오플", "오풀",
+        "노폴", "노프", "노품", "오픈", "노플래", "노플레",
+        "플래시없", "플래시 없", "플래쉬없", "플래쉬 없",
         "플없", "플 없", "플빠", "플 빠", "플뺌", "플 뺌", "플뺐", "플 뺐", "플씀", "플 씀", "플썼", "플 썼",
         "플나감", "플 나감", "점멸빠", "점멸 빠", "점멸씀", "점멸 씀", "점멸썼", "점멸 썼",
         "점멸없", "점멸 없", "점멸", "플래시", "플래쉬", "플러시"
@@ -41,9 +44,9 @@ object VoiceCommandParser {
     )
 
     private val CHAMPION_NICKNAMES: Map<String, List<String>> = mapOf(
-        "Zaahen" to listOf("자헨", "자연", "자핸"),
+        "Zaahen" to listOf("자헨", "자연", "자핸", "자현", "자행"),
         "LeeSin" to listOf("리신", "이신"),
-        "Mordekaiser" to listOf("모데", "모데카이저"),
+        "Mordekaiser" to listOf("모데", "모데카이저", "모데카"),
         "JarvanIV" to listOf("자르반"),
         "XinZhao" to listOf("짜오", "신짜오"),
         "MasterYi" to listOf("마이", "마스터이"),
@@ -53,8 +56,8 @@ object VoiceCommandParser {
         "MissFortune" to listOf("미포"),
         "Blitzcrank" to listOf("블츠", "블리츠"),
         "Caitlyn" to listOf("케틀", "케이틀린"),
-        "Ezreal" to listOf("이즈", "이즈리얼"),
-        "Thresh" to listOf("쓰레시", "쓰레쉬"),
+        "Ezreal" to listOf("이즈", "이즈리얼", "이주", "이지", "이준호", "이준"),
+        "Thresh" to listOf("쓰레시", "쓰레쉬", "스레쉬", "스레시"),
         "Nautilus" to listOf("노틸", "노틸러스"),
         "Vladimir" to listOf("블라디"),
         "Fiddlesticks" to listOf("피들"),
@@ -64,7 +67,7 @@ object VoiceCommandParser {
         "AurelionSol" to listOf("아우솔"),
         "Kassadin" to listOf("카사", "카사딘"),
         "Jinx" to listOf("징크스", "징크"),
-        "Kaisa" to listOf("카이사"),
+        "Kaisa" to listOf("카이사", "카사"),
         "Yunara" to listOf("유나라"),
         "Locke" to listOf("로크", "로케"),
         "Lux" to listOf("럭스"),
@@ -99,13 +102,18 @@ object VoiceCommandParser {
         if (cleaned.isEmpty()) return emptyList()
 
         val norm = normalizeKo(cleaned)
-        val (action, triggerMatched) = detectAction(cleaned, norm) ?: return emptyList()
+        val (action, triggerNorm) = detectAction(cleaned, norm) ?: return emptyList()
 
-        val prefix = cleaned.substringBefore(triggerMatched, missingDelimiterValue = cleaned).trim()
+        // Extract prefix using normalized text as well so run-together STT like "이준호풀" / "정글로풀" works cleanly
+        val normPrefix = norm.substringBefore(triggerNorm, missingDelimiterValue = norm)
+            .removePrefix("상대")
+            .removePrefix("적")
+            .trim()
+        val searchAreaNorm = normPrefix.ifEmpty { norm }
+
         val matchedRoles = linkedSetOf<EnemyRole>()
 
-        // 1. Role keywords (supports multi-target like "원딜 서폿 노플")
-        val searchAreaNorm = normalizeKo(prefix).ifEmpty { norm }
+        // 1. Role keywords (supports multi-target like "상대 미드 정글 노플" or "원딜 서폿 노플")
         for ((role, aliases) in ROLE_KEYWORDS) {
             if (aliases.any { alias -> searchAreaNorm.contains(alias) }) {
                 matchedRoles.add(role)
@@ -128,12 +136,18 @@ object VoiceCommandParser {
 
         // 3. Fuzzy Jamo match on tokens if nothing matched directly yet (handles STT phonetic variants like "자연 노플" -> 자헨)
         if (matchedRoles.isEmpty()) {
-            val tokens = prefix.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val rawPrefix = cleaned.replace(Regex("^(상대|적)\\s*"), "").trim()
+            val tokens = rawPrefix.split(Regex("\\s+")).filter { it.isNotBlank() }
             for (token in tokens) {
-                val bestRole = findFuzzyEnemyChampion(token, enemies)
+                val tokNorm = normalizeKo(token)
+                if (tokNorm == triggerNorm) continue
+                val bestRole = findFuzzyEnemyChampion(tokNorm, enemies)
                 if (bestRole != null) {
                     matchedRoles.add(bestRole)
                 }
+            }
+            if (matchedRoles.isEmpty() && searchAreaNorm.length >= 2) {
+                findFuzzyEnemyChampion(searchAreaNorm, enemies)?.let { matchedRoles.add(it) }
             }
         }
 
@@ -150,25 +164,27 @@ object VoiceCommandParser {
 
     private fun detectAction(raw: String, norm: String): Pair<VoiceAction, String>? {
         for (trig in FLASH_UP_TRIGGERS) {
-            if (raw.contains(trig) || norm.contains(normalizeKo(trig))) {
-                return VoiceAction.FLASH_UP to trig
+            val tn = normalizeKo(trig)
+            if (raw.contains(trig) || norm.contains(tn)) {
+                return VoiceAction.FLASH_UP to tn
             }
         }
         for (trig in LUCIDITY_TRIGGERS) {
-            if (raw.contains(trig) || norm.contains(normalizeKo(trig))) {
-                return VoiceAction.LUCIDITY_ON to trig
+            val tn = normalizeKo(trig)
+            if (raw.contains(trig) || norm.contains(tn)) {
+                return VoiceAction.LUCIDITY_ON to tn
             }
         }
         for (trig in FLASH_DOWN_TRIGGERS) {
-            if (raw.contains(trig) || norm.contains(normalizeKo(trig))) {
-                return VoiceAction.FLASH_DOWN to trig
+            val tn = normalizeKo(trig)
+            if (raw.contains(trig) || norm.contains(tn)) {
+                return VoiceAction.FLASH_DOWN to tn
             }
         }
         return null
     }
 
-    private fun findFuzzyEnemyChampion(token: String, enemies: List<EnemySlot>): EnemyRole? {
-        val normTok = normalizeKo(token)
+    private fun findFuzzyEnemyChampion(normTok: String, enemies: List<EnemySlot>): EnemyRole? {
         if (normTok.length < 2) return null
         val tokJamo = decomposeToJamo(normTok)
 

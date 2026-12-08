@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.duorank.gankflashtimer.ui.GeminiAudioRecorder
 import com.duorank.gankflashtimer.ui.HextechTheme
 import com.duorank.gankflashtimer.ui.InGameScreen
 import com.duorank.gankflashtimer.ui.SettingsSheet
@@ -40,6 +41,23 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private var voiceListener: VoiceCommandListener? = null
+    private var geminiAudioRecorder: GeminiAudioRecorder? = null
+
+    private fun startBestVoiceEngine() {
+        val hasGeminiKey = viewModel.uiState.value.settings.geminiApiKey.isNotBlank()
+        if (hasGeminiKey) {
+            voiceListener?.stop()
+            geminiAudioRecorder?.start()
+        } else {
+            geminiAudioRecorder?.stop()
+            voiceListener?.start()
+        }
+    }
+
+    private fun stopAllVoiceEngines() {
+        geminiAudioRecorder?.stop()
+        voiceListener?.stop()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,9 +76,21 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
         )
+        val recorder = GeminiAudioRecorder(
+            context = this,
+            isTtsSpeaking = { viewModel.isTtsSpeaking() },
+            onStateChanged = viewModel::setVoiceListening,
+            onSpeechActiveChanged = viewModel::setVoiceSpeechActive,
+            onUtteranceCaptured = viewModel::handleCapturedAudioUtterance,
+            onError = { msg ->
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+        )
         voiceListener = listener
+        geminiAudioRecorder = recorder
         viewModel.setOnTtsSpeakingChanged { speaking ->
             listener.setPausedForTts(speaking)
+            recorder.setPausedForTts(speaking)
         }
 
         setContent {
@@ -128,7 +158,7 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.RequestPermission()
                 ) { granted ->
                     if (granted) {
-                        voiceListener?.start()
+                        startBestVoiceEngine()
                     } else {
                         Toast.makeText(context, "음성 명령을 쓰려면 마이크 권한이 필요합니다.", Toast.LENGTH_SHORT).show()
                     }
@@ -136,7 +166,7 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(uiState.screen) {
                     if (uiState.screen != AppScreen.IN_GAME) {
-                        voiceListener?.stop()
+                        stopAllVoiceEngines()
                     }
                 }
 
@@ -190,14 +220,14 @@ class MainActivity : ComponentActivity() {
                             onSwapRoles = viewModel::swapEnemyRoles,
                             onToggleVoice = {
                                 if (uiState.isVoiceListening) {
-                                    voiceListener?.stop()
+                                    stopAllVoiceEngines()
                                 } else {
                                     val granted = ContextCompat.checkSelfPermission(
                                         context,
                                         Manifest.permission.RECORD_AUDIO
                                     ) == PackageManager.PERMISSION_GRANTED
                                     if (granted) {
-                                        voiceListener?.start()
+                                        startBestVoiceEngine()
                                     } else {
                                         micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     }
@@ -261,11 +291,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        voiceListener?.stop()
+        stopAllVoiceEngines()
     }
 
     override fun onDestroy() {
         viewModel.setOnTtsSpeakingChanged(null)
+        geminiAudioRecorder?.destroy()
+        geminiAudioRecorder = null
         voiceListener?.destroy()
         voiceListener = null
         super.onDestroy()
