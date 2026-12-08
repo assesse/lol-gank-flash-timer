@@ -193,12 +193,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sightedAgeSec = computedGameSec - current.sightedAtGameSec
                 )
 
-                if (current.screen == AppScreen.IN_GAME &&
-                    current.isGameClockRunning &&
-                    tracker.alertLevel == GankAlertLevel.DANGER &&
-                    lastAlertLevel != GankAlertLevel.DANGER
-                ) {
-                    alertController.triggerGankDangerAlert(current.settings.alertMode)
+                if (current.screen == AppScreen.IN_GAME && current.isGameClockRunning) {
+                    if (tracker.alertLevel == GankAlertLevel.DANGER &&
+                        lastAlertLevel != GankAlertLevel.DANGER
+                    ) {
+                        alertController.triggerGankDangerAlert(current.settings.alertMode)
+                    } else if (tracker.alertLevel == GankAlertLevel.APPROACHING &&
+                        lastAlertLevel == GankAlertLevel.SAFE
+                    ) {
+                        alertController.triggerGankApproachingAlert(current.settings.alertMode)
+                    }
                 }
                 lastAlertLevel = tracker.alertLevel
 
@@ -280,6 +284,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 enemies = updated,
                 trackerState = JungleTrackerEngine.evaluate(
                     champion = updated.firstOrNull { it.role == EnemyRole.JG }?.champion,
+                    ourTeamSide = st.ourTeamSide,
+                    startSide = st.enemyStartSide,
+                    gameTimeSec = st.gameTimeSec
+                )
+            )
+        }
+    }
+
+    fun swapEnemyRoles(roleA: EnemyRole, roleB: EnemyRole) {
+        if (roleA == roleB) return
+        _uiState.update { st ->
+            val idxA = st.enemies.indexOfFirst { it.role == roleA }
+            val idxB = st.enemies.indexOfFirst { it.role == roleB }
+            if (idxA !in st.enemies.indices || idxB !in st.enemies.indices) return@update st
+
+            val mutable = st.enemies.toMutableList()
+            val slotA = mutable[idxA]
+            val slotB = mutable[idxB]
+            mutable[idxA] = slotB.copy(role = roleA)
+            mutable[idxB] = slotA.copy(role = roleB)
+
+            st.copy(
+                enemies = mutable,
+                trackerState = JungleTrackerEngine.evaluate(
+                    champion = mutable.firstOrNull { it.role == EnemyRole.JG }?.champion,
                     ourTeamSide = st.ourTeamSide,
                     startSide = st.enemyStartSide,
                     gameTimeSec = st.gameTimeSec
@@ -507,6 +536,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val next = all[(all.indexOf(cur) + 1) % all.size]
         settingsStore.saveAlertMode(next)
         _uiState.update { it.copy(settings = it.settings.copy(alertMode = next)) }
+        alertController.triggerUiConfirm(next)
+    }
+
+    fun testAlertSound(): Boolean {
+        return alertController.triggerTestAlert(_uiState.value.settings.alertMode)
     }
 
     fun saveSettings(
@@ -642,7 +676,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                         liveRes.fold(
                             onSuccess = { live ->
-                                applyLiveMatchResult(live)
+                                applyLiveMatchResult(live, preserveExistingRoleOrder = true)
                                 _uiState.update {
                                     it.copy(
                                         isScanning = false,
@@ -718,7 +752,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             res.fold(
                 onSuccess = { live ->
-                    applyLiveMatchResult(live)
+                    applyLiveMatchResult(live, preserveExistingRoleOrder = false)
                     _uiState.update {
                         it.copy(
                             isScanning = false,
@@ -740,7 +774,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun applyLiveMatchResult(live: com.duorank.gankflashtimer.data.LiveMatchResult) {
+    private fun applyLiveMatchResult(
+        live: com.duorank.gankflashtimer.data.LiveMatchResult,
+        preserveExistingRoleOrder: Boolean = false
+    ) {
         val now = SystemClock.elapsedRealtime()
         settingsStore.saveTeamSide(live.ourTeamSide)
         if (live.gameLengthSec > 0 && !_uiState.value.isGameClockRunning && _uiState.value.gameTimeSec == 0) {
@@ -749,13 +786,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _uiState.update { cur ->
             val nextTime = if (cur.gameTimeSec == 0 && live.gameLengthSec > 0) live.gameLengthSec else cur.gameTimeSec
+
+            // If loading screen already placed champions in exact TOP/JG/MID/BOT/SUP order,
+            // match Riot Spectator slots by championId to preserve lane positions while upgrading perks/spells.
+            val mergedEnemies = if (preserveExistingRoleOrder && cur.enemies.count { it.champion != null } >= 4) {
+                val byChampId = live.enemies.filter { it.champion != null }.associateBy { it.champion!!.id }
+                val matchedCount = cur.enemies.count { it.champion != null && byChampId.containsKey(it.champion.id) }
+                if (matchedCount >= 3) {
+                    cur.enemies.map { existing ->
+                        val riotSlot = existing.champion?.id?.let { byChampId[it] }
+                        if (riotSlot != null) {
+                            existing.copy(
+                                riotId = riotSlot.riotId ?: existing.riotId,
+                                hasFlashSpell = riotSlot.hasFlashSpell,
+                                hasCosmicInsight = riotSlot.hasCosmicInsight,
+                                cosmicSource = CosmicSource.RIOT_CONFIRMED
+                            )
+                        } else {
+                            existing
+                        }
+                    }
+                } else {
+                    live.enemies
+                }
+            } else {
+                live.enemies
+            }
+
+            val jgChamp = mergedEnemies.firstOrNull { it.role == EnemyRole.JG }?.champion ?: live.enemyJungler
             cur.copy(
                 ourTeamSide = live.ourTeamSide,
                 settings = cur.settings.copy(teamSide = live.ourTeamSide),
-                enemies = live.enemies,
+                enemies = mergedEnemies,
                 gameTimeSec = nextTime,
                 trackerState = JungleTrackerEngine.evaluate(
-                    champion = live.enemyJungler ?: live.enemies.getOrNull(1)?.champion,
+                    champion = jgChamp,
                     ourTeamSide = live.ourTeamSide,
                     startSide = cur.enemyStartSide,
                     gameTimeSec = nextTime

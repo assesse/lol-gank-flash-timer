@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -40,6 +41,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -153,6 +155,7 @@ class MainActivity : ComponentActivity() {
                             onToggleCosmic = viewModel::toggleCosmicInsight,
                             onToggleLucidity = viewModel::toggleLucidityBoots,
                             onAssignChampion = viewModel::assignChampionToSlot,
+                            onSwapRoles = viewModel::swapEnemyRoles,
                             onCycleAlertMode = viewModel::cycleAlertMode
                         )
                     }
@@ -167,6 +170,16 @@ class MainActivity : ComponentActivity() {
                         riotTestStatus = uiState.riotTestStatus,
                         onTestGemini = viewModel::testGeminiConnection,
                         onTestRiot = viewModel::testRiotConnection,
+                        onTestAlertSound = {
+                            val audible = viewModel.testAlertSound()
+                            if (!audible) {
+                                Toast.makeText(
+                                    context,
+                                    "휴대폰 미디어 볼륨이 0입니다. 측면 볼륨 키로 올려주세요.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
                         onSave = viewModel::saveSettings,
                         onDismiss = { showSettings = false }
                     )

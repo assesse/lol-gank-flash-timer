@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.duorank.gankflashtimer.domain.Champion
+import com.duorank.gankflashtimer.domain.EnemyRole
 import com.duorank.gankflashtimer.domain.EnemyStartSide
 import com.duorank.gankflashtimer.domain.GankAlertLevel
 import com.duorank.gankflashtimer.domain.JungleTrackerEngine
@@ -383,6 +384,8 @@ fun SummonerRiftMinimap(
 fun ChampionPickerSheet(
     title: String,
     champions: List<Champion>,
+    currentRole: EnemyRole? = null,
+    onSwapWithRole: ((EnemyRole) -> Unit)? = null,
     onSelect: (Champion) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -402,7 +405,7 @@ fun ChampionPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(480.dp)
+                .height(500.dp)
                 .padding(horizontal = 16.dp)
         ) {
             Text(
@@ -411,6 +414,48 @@ fun ChampionPickerSheet(
                 fontWeight = FontWeight.Bold,
                 color = HextechColors.HextechGold
             )
+            if (currentRole != null && onSwapWithRole != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "맞바꾸기",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.TextSecondary
+                    )
+                    EnemyRole.entries.forEach { target ->
+                        val isSelf = target == currentRole
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (isSelf) HextechColors.HextechGold.copy(alpha = 0.25f)
+                                    else HextechColors.SurfaceElevated
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isSelf) HextechColors.HextechGold else HextechColors.BorderSubtle,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .clickable(enabled = !isSelf) { onSwapWithRole(target) }
+                                .padding(vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isSelf) "${target.label}*" else "⇄ ${target.label}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSelf) HextechColors.HextechGold else HextechColors.CosmicCyan
+                            )
+                        }
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
             OutlinedTextField(
                 value = query,

@@ -13,7 +13,11 @@ import com.duorank.gankflashtimer.domain.GankAlertLevel
 import com.duorank.gankflashtimer.domain.JungleDatabase
 import com.duorank.gankflashtimer.domain.JungleTrackerEngine
 import com.duorank.gankflashtimer.domain.KoreanSearch
+import com.duorank.gankflashtimer.domain.RoleCandidate
+import com.duorank.gankflashtimer.domain.RoleClassifier
 import com.duorank.gankflashtimer.domain.TeamSide
+import com.duorank.gankflashtimer.ui.AlertController
+import com.duorank.gankflashtimer.ui.NoteSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -138,8 +142,12 @@ class DomainVerificationTest {
 
         assertEquals(TeamSide.BLUE, parsed.ourTeamSide)
         assertEquals(5, parsed.enemies.size)
-        // Smite holder (Zaahen, championId 904) gets placed into JG slot
-        assertEquals("Zaahen", parsed.enemies.first { it.role == EnemyRole.JG }.champion?.id)
+        // Regardless of Riot draft order (Top, Mid, Jg, Bot, Sup), RoleClassifier restores TOP/JG/MID/BOT/SUP
+        assertEquals("Mordekaiser", parsed.enemies[0].champion?.id) // TOP
+        assertEquals("Zaahen", parsed.enemies[1].champion?.id)      // JG (Smite)
+        assertEquals("Ahri", parsed.enemies[2].champion?.id)        // MID
+        assertEquals("Caitlyn", parsed.enemies[3].champion?.id)     // BOT
+        assertEquals("Thresh", parsed.enemies[4].champion?.id)      // SUP
         assertEquals("Zaahen", parsed.enemyJungler?.id)
 
         // Cosmic Insight 8347 accuracy
@@ -153,6 +161,44 @@ class DomainVerificationTest {
         assertTrue(jg.hasFlashSpell)
         assertFalse(sup.hasFlashSpell) // Ignite + Exhaust (no Flash)
         assertTrue(sup.hasCosmicInsight)
+    }
+
+    @Test
+    fun roleClassifierSolvesScrambledLobbyOrderAndFlexPicks() {
+        val champs = loadBundledChampions()
+        fun byId(id: String) = champs.first { it.id == id }
+
+        // Completely scrambled Riot draft order: [SUP Lux, BOT Yunara, TOP Mordekaiser, MID Ahri, JG Zaahen]
+        val candidates = listOf(
+            RoleCandidate(byId("Lux"), 4L, 14L, listOf(8214L, 8347L)),         // Lux Aery+Ignite -> SUP
+            RoleCandidate(byId("Yunara"), 4L, 21L, listOf(8008L)),              // Yunara Barrier+LT -> BOT
+            RoleCandidate(byId("Mordekaiser"), 4L, 12L, listOf(8010L)),         // Mordekaiser TP -> TOP
+            RoleCandidate(byId("Ahri"), 4L, 12L, listOf(8112L)),                // Ahri TP -> MID
+            RoleCandidate(byId("Zaahen"), 11L, 4L, listOf(8010L, 8347L))        // Zaahen Smite -> JG
+        )
+
+        val assigned = RoleClassifier.assignRoles(candidates)
+        assertEquals("Mordekaiser", candidates[assigned[0]].champion?.id) // TOP
+        assertEquals("Zaahen", candidates[assigned[1]].champion?.id)      // JG
+        assertEquals("Ahri", candidates[assigned[2]].champion?.id)        // MID
+        assertEquals("Yunara", candidates[assigned[3]].champion?.id)      // BOT
+        assertEquals("Lux", candidates[assigned[4]].champion?.id)         // SUP
+    }
+
+    @Test
+    fun alertControllerGeneratesAudiblePcmSamples() {
+        val notes = listOf(
+            NoteSpec(880.0, 110, 45),
+            NoteSpec(1174.66, 110, 45),
+            NoteSpec(1396.91, 180, 0)
+        )
+        val samples = AlertController.generatePcmSamples(notes, 44100)
+        val expectedSamples = notes.sumOf { ((it.durationMs * 44100) / 1000) + ((it.gapAfterMs * 44100) / 1000) }
+        assertEquals(expectedSamples, samples.size)
+
+        val maxAbs = samples.maxOf { kotlin.math.abs(it.toInt()) }
+        assertTrue("Expected audible PCM peak > 15000, got $maxAbs", maxAbs > 15000)
+        assertEquals(0, samples.first().toInt())
     }
 
     @Test

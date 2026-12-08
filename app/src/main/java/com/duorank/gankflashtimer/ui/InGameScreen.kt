@@ -76,6 +76,7 @@ fun InGameScreen(
     onToggleCosmic: (EnemyRole) -> Unit,
     onToggleLucidity: (EnemyRole) -> Unit,
     onAssignChampion: (EnemyRole, Champion) -> Unit,
+    onSwapRoles: (EnemyRole, EnemyRole) -> Unit,
     onCycleAlertMode: () -> Unit
 ) {
     val context = LocalContext.current
@@ -430,8 +431,13 @@ fun InGameScreen(
 
     pickerTargetRole?.let { targetRole ->
         ChampionPickerSheet(
-            title = "${targetRole.label} 챔피언 변경",
+            title = "${targetRole.label} 챔피언 변경 · 라인 맞바꾸기",
             champions = uiState.allChampions,
+            currentRole = targetRole,
+            onSwapWithRole = { otherRole ->
+                onSwapRoles(targetRole, otherRole)
+                pickerTargetRole = null
+            },
             onSelect = { champ ->
                 onAssignChampion(targetRole, champ)
                 pickerTargetRole = null

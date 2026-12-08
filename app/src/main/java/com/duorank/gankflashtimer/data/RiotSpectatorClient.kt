@@ -4,6 +4,8 @@ import com.duorank.gankflashtimer.domain.Champion
 import com.duorank.gankflashtimer.domain.CosmicSource
 import com.duorank.gankflashtimer.domain.EnemyRole
 import com.duorank.gankflashtimer.domain.EnemySlot
+import com.duorank.gankflashtimer.domain.RoleCandidate
+import com.duorank.gankflashtimer.domain.RoleClassifier
 import com.duorank.gankflashtimer.domain.TeamSide
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
@@ -154,44 +156,44 @@ class RiotSpectatorClient {
         val ourTeamSide = if (myTeamId == 200L) TeamSide.RED else TeamSide.BLUE
 
         val champByKey = champions.associateBy { it.key }
-        val enemyParticipants = participants.filter { (it.teamId ?: 100L) != myTeamId }
+        val enemyParticipants = participants.filter { (it.teamId ?: 100L) != myTeamId }.take(5)
         val roles = EnemyRole.entries
 
-        // Keep API order first, and identify jungler by Smite (spellId == 11)
-        val rawSlots = enemyParticipants.take(5).mapIndexed { index, p ->
+        val candidates = enemyParticipants.map { p ->
             val champ = p.championId?.toInt()?.let { champByKey[it] }
-            val hasFlash = p.spell1Id == FLASH_SPELL_ID || p.spell2Id == FLASH_SPELL_ID
-            val hasSmite = p.spell1Id == SMITE_SPELL_ID || p.spell2Id == SMITE_SPELL_ID
-            val hasCosmic = p.perks?.perkIds?.contains(COSMIC_INSIGHT_PERK_ID) == true
-            val role = roles.getOrElse(index) { EnemyRole.SUP }
-            Triple(
-                hasSmite,
-                EnemySlot(
-                    role = role,
-                    champion = champ,
-                    riotId = p.riotId?.takeIf { it.isNotBlank() },
-                    hasFlashSpell = hasFlash,
-                    hasCosmicInsight = hasCosmic,
-                    cosmicSource = CosmicSource.RIOT_CONFIRMED
-                ),
-                champ
+            RoleCandidate(
+                champion = champ,
+                spell1Id = p.spell1Id ?: 0L,
+                spell2Id = p.spell2Id ?: 0L,
+                perkIds = p.perks?.perkIds.orEmpty(),
+                perkStyle = p.perks?.perkStyle ?: 0L,
+                perkSubStyle = p.perks?.perkSubStyle ?: 0L
             )
         }
 
-        val smiteIndex = rawSlots.indexOfFirst { it.first }
-        val orderedEnemies = if (smiteIndex in rawSlots.indices && smiteIndex != 1 && rawSlots.size == 5) {
-            // Ensure the Smite holder sits in JG slot (index 1) for intuitive layout
-            val mutable = rawSlots.map { it.second }.toMutableList()
-            val jgItem = mutable[smiteIndex]
-            val slot1Item = mutable[1]
-            mutable[1] = jgItem.copy(role = EnemyRole.JG)
-            mutable[smiteIndex] = slot1Item.copy(role = roles[smiteIndex])
-            mutable.mapIndexed { idx, slot -> slot.copy(role = roles[idx]) }
-        } else {
-            rawSlots.map { it.second }
+        // Exact 5! optimal lane assignment into [TOP, JG, MID, BOT, SUP]
+        val assignedIndices = RoleClassifier.assignRoles(candidates)
+        val orderedEnemies = assignedIndices.mapIndexed { roleIdx, participantIdx ->
+            val p = enemyParticipants[participantIdx]
+            val champ = candidates[participantIdx].champion
+            val hasFlash = p.spell1Id == FLASH_SPELL_ID || p.spell2Id == FLASH_SPELL_ID
+            val hasCosmic = p.perks?.perkIds?.contains(COSMIC_INSIGHT_PERK_ID) == true
+            val role = roles.getOrElse(roleIdx) { EnemyRole.SUP }
+            EnemySlot(
+                role = role,
+                champion = champ,
+                riotId = p.riotId?.takeIf { it.isNotBlank() },
+                hasFlashSpell = hasFlash,
+                hasCosmicInsight = hasCosmic,
+                cosmicSource = CosmicSource.RIOT_CONFIRMED
+            )
         }
 
-        val enemyJungler = orderedEnemies.getOrNull(1)?.champion ?: rawSlots.firstOrNull { it.first }?.third
+        val smiteParticipantIdx = enemyParticipants.indexOfFirst {
+            it.spell1Id == SMITE_SPELL_ID || it.spell2Id == SMITE_SPELL_ID
+        }
+        val enemyJungler = orderedEnemies.getOrNull(1)?.champion
+            ?: smiteParticipantIdx.takeIf { it in candidates.indices }?.let { candidates[it].champion }
 
         return LiveMatchResult(
             ourTeamSide = ourTeamSide,

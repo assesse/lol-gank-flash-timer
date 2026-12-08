@@ -51,6 +51,7 @@ fun SettingsSheet(
     riotTestStatus: String?,
     onTestGemini: (String) -> Unit,
     onTestRiot: (String, String) -> Unit,
+    onTestAlertSound: () -> Unit,
     onSave: (geminiKey: String, geminiModel: String, riotKey: String, riotId: String, platform: String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -218,6 +219,21 @@ fun SettingsSheet(
             )
 
             Spacer(modifier = Modifier.height(4.dp))
+
+            OutlinedButton(
+                onClick = onTestAlertSound,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(
+                    text = "🔊 알림 소리 · 진동 테스트",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = HextechColors.CosmicCyan
+                )
+            }
 
             Button(
                 onClick = {
