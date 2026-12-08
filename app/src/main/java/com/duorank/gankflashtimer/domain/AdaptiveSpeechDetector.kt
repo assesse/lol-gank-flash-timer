@@ -27,6 +27,9 @@ class AdaptiveSpeechDetector(
     var isSpeaking: Boolean = false
         private set
 
+    var lastDropWasTooShort: Boolean = false
+        private set
+
     private var onsetStreak = 0
     private var quietStreak = 0
     private var activeSpeechFrames = 0
@@ -55,6 +58,7 @@ class AdaptiveSpeechDetector(
                 onsetStreak++
                 if (onsetStreak >= ONSET_CONSECUTIVE_FRAMES) {
                     isSpeaking = true
+                    lastDropWasTooShort = false
                     quietStreak = 0
                     activeSpeechFrames = onsetStreak
                     totalSpeechFrames = preRollFrames.size
@@ -86,6 +90,7 @@ class AdaptiveSpeechDetector(
         if (!reachedEnd) return null
 
         val valid = activeSpeechFrames >= MIN_ACTIVE_SPEECH_FRAMES
+        lastDropWasTooShort = !valid
         val out = if (valid) {
             val arr = ShortArray(capturedSamples.size) { capturedSamples[it] }
             val durationMs = (arr.size * 1000L) / sampleRate
@@ -119,14 +124,14 @@ class AdaptiveSpeechDetector(
         const val FRAME_SIZE = 320 // 20 ms at 16 kHz
 
         private const val PRE_ROLL_FRAME_COUNT = 25 // 500 ms
-        private const val ONSET_CONSECUTIVE_FRAMES = 5 // 100 ms sustained onset (ignores <60ms keyboard clicks)
-        private const val END_SILENCE_FRAMES = 22 // 440 ms silence tail
+        private const val ONSET_CONSECUTIVE_FRAMES = 4 // 80 ms sustained onset (ignores <60ms keyboard clicks)
+        private const val END_SILENCE_FRAMES = 18 // 360 ms silence tail
         private const val MAX_CAPTURE_FRAMES = 200 // 4.0 s max single command clip
-        private const val MIN_ACTIVE_SPEECH_FRAMES = 20 // 400 ms active speech minimum
+        private const val MIN_ACTIVE_SPEECH_FRAMES = 9 // 180 ms active speech minimum (captures quick "정글 노플")
 
         private const val MIN_ONSET_RMS = 650.0
-        private const val MIN_SUSTAIN_RMS = 500.0
+        private const val MIN_SUSTAIN_RMS = 340.0
         private const val ONSET_MULTIPLIER = 2.25
-        private const val SUSTAIN_MULTIPLIER = 1.65
+        private const val SUSTAIN_MULTIPLIER = 1.35
     }
 }

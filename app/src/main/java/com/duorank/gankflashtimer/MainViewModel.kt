@@ -99,6 +99,7 @@ data class MainUiState(
     val isVoiceSpeechActive: Boolean = false,
     val isAnalyzingVoice: Boolean = false,
     val lastVoiceFeedback: String? = null,
+    val isVoiceFeedbackError: Boolean = false,
     val isGeneratingVoices: Boolean = false,
     val voiceGenStatus: String? = null
 ) {
@@ -152,6 +153,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var nextFlashEventId: Long = 1L
     private val lastVoiceTriggerAtMs = mutableMapOf<Pair<EnemyRole, VoiceAction>, Long>()
     private var voiceFeedbackSetAtMs: Long = 0L
+    private var inFlightVoiceAnalyses: Int = 0
 
     fun isTtsSpeaking(): Boolean = alertController.isTtsSpeaking
 
@@ -300,7 +302,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 lastAlertLevel = tracker.alertLevel
 
                 val activeFeedback = if (current.lastVoiceFeedback != null &&
-                    (now - voiceFeedbackSetAtMs) <= 3200L
+                    (now - voiceFeedbackSetAtMs) <= 4500L
                 ) {
                     current.lastVoiceFeedback
                 } else null
@@ -312,7 +314,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         enemies = updatedEnemies,
                         sightedZone = activeSighted,
                         trackerState = tracker,
-                        lastVoiceFeedback = activeFeedback
+                        lastVoiceFeedback = activeFeedback,
+                        isVoiceFeedbackError = if (activeFeedback != null) it.isVoiceFeedbackError else false
                     )
                 }
             }
@@ -870,34 +873,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(isVoiceSpeechActive = active) }
     }
 
-    fun showVoiceBanner(message: String) {
+    fun showVoiceBanner(message: String, isError: Boolean = false) {
         voiceFeedbackSetAtMs = SystemClock.elapsedRealtime()
-        _uiState.update { it.copy(lastVoiceFeedback = message) }
+        _uiState.update {
+            it.copy(
+                lastVoiceFeedback = message,
+                isVoiceFeedbackError = isError
+            )
+        }
+    }
+
+    fun onVoiceSpeechTooShort() {
+        if (_uiState.value.screen != AppScreen.IN_GAME) return
+        showVoiceBanner("🎙 짧게 끊김 (조금 더 또렷하게)", isError = true)
     }
 
     fun handleCapturedAudioUtterance(pcmSamples: ShortArray, utteranceStartElapsedMs: Long) {
         val st = _uiState.value
         if (st.screen != AppScreen.IN_GAME) return
         val geminiKey = st.settings.geminiApiKey.trim()
-        if (geminiKey.isEmpty()) return
+        if (geminiKey.isEmpty()) {
+            showVoiceBanner("🎙 Gemini API 키 없음", isError = true)
+            return
+        }
 
         viewModelScope.launch {
+            inFlightVoiceAnalyses++
             _uiState.update { it.copy(isAnalyzingVoice = true) }
-            val result = geminiAudioClient.recognizeCommands(
-                apiKey = geminiKey,
-                preferredModel = st.settings.geminiModel,
-                pcmSamples = pcmSamples,
-                enemies = _uiState.value.enemies
-            )
-            _uiState.update { it.copy(isAnalyzingVoice = false) }
-            result.onSuccess { audioRes ->
-                if (audioRes.commands.isNotEmpty()) {
-                    applyParsedVoiceCommands(
-                        commands = audioRes.commands,
-                        heardPreview = audioRes.heardText,
-                        castElapsedOverrideMs = utteranceStartElapsedMs
-                    )
+            try {
+                val result = geminiAudioClient.recognizeCommands(
+                    apiKey = geminiKey,
+                    preferredModel = st.settings.geminiModel,
+                    pcmSamples = pcmSamples,
+                    enemies = _uiState.value.enemies
+                )
+                result.onSuccess { audioRes ->
+                    if (audioRes.commands.isNotEmpty()) {
+                        applyParsedVoiceCommands(
+                            commands = audioRes.commands,
+                            heardPreview = audioRes.heardText,
+                            castElapsedOverrideMs = utteranceStartElapsedMs
+                        )
+                    } else if (audioRes.heardText.isNotBlank()) {
+                        showVoiceBanner("🎙 인식: \"${audioRes.heardText.take(26)}\"", isError = false)
+                    } else {
+                        showVoiceBanner("🎙 음성 작음/무음 인식", isError = true)
+                    }
+                }.onFailure { err ->
+                    val errText = err.message?.replace("\n", " ")?.take(48) ?: "응답 없음"
+                    showVoiceBanner("🎙 API 오류: $errText", isError = true)
                 }
+            } finally {
+                inFlightVoiceAnalyses = (inFlightVoiceAnalyses - 1).coerceAtLeast(0)
+                _uiState.update { it.copy(isAnalyzingVoice = inFlightVoiceAnalyses > 0) }
             }
         }
     }
@@ -921,6 +949,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val now = SystemClock.elapsedRealtime()
         val appliedSummaries = mutableListOf<String>()
+        val alreadyCoolingRoles = mutableListOf<String>()
 
         for (cmd in commands) {
             val key = cmd.role to cmd.action
@@ -937,6 +966,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         triggerFlash(cmd.role, castElapsedOverrideMs)
                         appliedSummaries.add("${cmd.role.spokenKo} 노플")
+                    } else if (slot != null && slot.isFlashOnCooldown) {
+                        alreadyCoolingRoles.add(cmd.role.spokenKo)
                     }
                 }
                 VoiceAction.FLASH_UP -> {
@@ -959,7 +990,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (appliedSummaries.isNotEmpty()) {
             alertController.triggerUiConfirm(_uiState.value.settings.alertMode)
             val prefix = heardPreview?.takeIf { it.isNotBlank() }?.let { "\"$it\" → " }.orEmpty()
-            showVoiceBanner("🎙 $prefix${appliedSummaries.joinToString(" · ")}")
+            showVoiceBanner("🎙 $prefix${appliedSummaries.joinToString(" · ")}", isError = false)
+        } else if (alreadyCoolingRoles.isNotEmpty()) {
+            showVoiceBanner("🎙 ${alreadyCoolingRoles.distinct().joinToString(", ")} 이미 쿨타임 중", isError = false)
         }
     }
 

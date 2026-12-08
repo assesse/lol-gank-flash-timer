@@ -25,6 +25,7 @@ class GeminiAudioRecorder(
     private val onStateChanged: (Boolean) -> Unit,
     private val onSpeechActiveChanged: (Boolean) -> Unit,
     private val onUtteranceCaptured: (ShortArray, Long) -> Unit,
+    private val onSpeechTooShort: (() -> Unit)? = null,
     private val onError: (String) -> Unit
 ) {
     private val appContext = context.applicationContext
@@ -157,6 +158,8 @@ class GeminiAudioRecorder(
                         ?: (SystemClock.elapsedRealtime() - completed.durationMs)
                     val pcm = completed.pcmSamples
                     mainHandler.post { onUtteranceCaptured(pcm, startMs) }
+                } else if (wasSpeaking && !nowSpeaking && detector.lastDropWasTooShort) {
+                    mainHandler.post { onSpeechTooShort?.invoke() }
                 }
             }
         } catch (t: Throwable) {

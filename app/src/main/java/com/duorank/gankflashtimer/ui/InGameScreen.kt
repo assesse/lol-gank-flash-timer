@@ -324,7 +324,11 @@ fun InGameScreen(
                         modifier = Modifier.weight(1f)
                     )
                     if (pillText != null) {
-                        val pillColor = if (uiState.lastVoiceFeedback != null) HextechColors.SafeEmerald else HextechColors.CosmicCyan
+                        val pillColor = when {
+                            uiState.lastVoiceFeedback != null && uiState.isVoiceFeedbackError -> HextechColors.WarningAmber
+                            uiState.lastVoiceFeedback != null -> HextechColors.SafeEmerald
+                            else -> HextechColors.CosmicCyan
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
@@ -535,7 +539,11 @@ fun InGameScreen(
             }
 
             if (pillText != null) {
-                val pillColor = if (uiState.lastVoiceFeedback != null) HextechColors.SafeEmerald else HextechColors.CosmicCyan
+                val pillColor = when {
+                    uiState.lastVoiceFeedback != null && uiState.isVoiceFeedbackError -> HextechColors.WarningAmber
+                    uiState.lastVoiceFeedback != null -> HextechColors.SafeEmerald
+                    else -> HextechColors.CosmicCyan
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

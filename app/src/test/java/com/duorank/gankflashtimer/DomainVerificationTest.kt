@@ -512,4 +512,64 @@ class DomainVerificationTest {
         assertNull(afterBotEnd.secondsUntilDanger)
         assertTrue(afterBotEnd.pathPoints.isEmpty())
     }
+
+    @Test
+    fun fastKoreanCalloutAndGeminiThinkingPartParsingWorkReliably() {
+        val detector = AdaptiveSpeechDetector()
+        fun frameWithRms(amp: Short): ShortArray = ShortArray(AdaptiveSpeechDetector.FRAME_SIZE) { i ->
+            if (i % 2 == 0) amp else (-amp).toShort()
+        }
+
+        // Steady PC방 noise floor
+        repeat(40) { assertNull(detector.processFrame(frameWithRms(600))) }
+        // Fast 4-syllable Korean callout ("정글 노플") with ~240ms voiced frames & brief consonant dip
+        var captured: com.duorank.gankflashtimer.domain.CompletedUtterance? = null
+        repeat(7) { detector.processFrame(frameWithRms(2400))?.let { captured = it } }
+        repeat(2) { detector.processFrame(frameWithRms(750))?.let { captured = it } } // consonant dip
+        repeat(5) { detector.processFrame(frameWithRms(2200))?.let { captured = it } }
+        assertTrue(detector.isSpeaking)
+        // Quiet tail triggers end
+        repeat(20) { detector.processFrame(frameWithRms(500))?.let { captured = it } }
+        assertNotNull("Expected fast '정글 노플' (~240ms voiced) to be captured", captured)
+        assertFalse(detector.lastDropWasTooShort)
+
+        // Thinking-part JSON extraction skips {"thought":true}
+        val audioClient = GeminiAudioCommandClient()
+        val rawApiJson = """
+            {
+              "candidates": [{
+                "content": {
+                  "parts": [
+                    {"thought": true, "text": "Analyzing Korean audio clip..."},
+                    {"text": "```json\n{\"heard\":\"정글 노플\",\"commands\":[{\"role\":\"정글\",\"action\":\"NO_FLASH\"}]}\n```"}
+                  ]
+                }
+              }]
+            }
+        """.trimIndent()
+        val extracted = audioClient.extractResponseText(rawApiJson)
+        val champs = loadBundledChampions()
+        fun slot(role: EnemyRole, id: String) = EnemySlot(role = role, champion = champs.first { it.id == id })
+        val enemies = listOf(
+            slot(EnemyRole.TOP, "Mordekaiser"),
+            slot(EnemyRole.JG, "LeeSin"),
+            slot(EnemyRole.MID, "Ahri"),
+            slot(EnemyRole.BOT, "Ezreal"),
+            slot(EnemyRole.SUP, "Thresh")
+        )
+        val parsed = audioClient.parseAudioCommandJson(extracted, enemies, modelUsed = "gemini-2.5-flash")
+        assertEquals("정글 노플", parsed.heardText)
+        assertEquals(listOf(EnemyRole.JG), parsed.commands.map { it.role })
+        assertEquals(listOf(VoiceAction.FLASH_DOWN), parsed.commands.map { it.action })
+
+        // Plain-text non-JSON fallback
+        val plainParsed = audioClient.parseAudioCommandJson("정글 노플", enemies)
+        assertEquals(listOf(EnemyRole.JG), plainParsed.commands.map { it.role })
+
+        // Quiet desk-distance PCM normalization (peak 2000 -> amplified up toward 12000 within 6x cap without overflow)
+        val quiet = shortArrayOf(0, 2000, -2000, 1000)
+        val boosted = audioClient.normalizePcm16(quiet)
+        assertTrue("Expected boosted peak >= 10000, got ${boosted[1]}", boosted[1] >= 10000)
+        assertEquals((-boosted[1]).toShort(), boosted[2])
+    }
 }

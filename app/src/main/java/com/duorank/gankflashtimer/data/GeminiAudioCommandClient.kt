@@ -20,9 +20,13 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
 
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
 data class AudioCommandResult(
     val heardText: String,
-    val commands: List<ParsedVoiceCommand>
+    val commands: List<ParsedVoiceCommand>,
+    val modelUsed: String = ""
 )
 
 private data class AudioGenResponse(
@@ -38,7 +42,8 @@ private data class AudioGenContent(
 )
 
 private data class AudioGenPart(
-    @SerializedName("text") val text: String? = null
+    @SerializedName("text") val text: String? = null,
+    @SerializedName("thought") val thought: Boolean? = null
 )
 
 private data class AudioCommandJson(
@@ -73,7 +78,8 @@ class GeminiAudioCommandClient {
         if (cleanKey.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("Gemini API 키가 없습니다."))
         }
-        val wavBytes = encodePcm16ToWav(pcmSamples, AdaptiveSpeechDetector.SAMPLE_RATE)
+        val normalizedPcm = normalizePcm16(pcmSamples)
+        val wavBytes = encodePcm16ToWav(normalizedPcm, AdaptiveSpeechDetector.SAMPLE_RATE)
         val base64Wav = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
 
         var model = preferredModel?.trim()?.takeIf { it.isNotEmpty() } ?: cachedFlashModel
@@ -83,7 +89,7 @@ class GeminiAudioCommandClient {
             cachedFlashModel = model
         }
 
-        val firstAttempt = executeRecognize(cleanKey, model, base64Wav, enemies)
+        val firstAttempt = executeWithThinkingFallback(cleanKey, model, base64Wav, enemies)
         if (firstAttempt.isSuccess) return@withContext firstAttempt
 
         if (firstAttempt.exceptionOrNull() is HttpNotFoundException && model != GeminiVisionClient.FALLBACK_FLASH_MODEL) {
@@ -91,16 +97,31 @@ class GeminiAudioCommandClient {
             val resolved = visionClient.resolveBestFlashModel(cleanKey)
                 .getOrDefault(GeminiVisionClient.FALLBACK_FLASH_MODEL)
             cachedFlashModel = resolved
-            return@withContext executeRecognize(cleanKey, resolved, base64Wav, enemies)
+            return@withContext executeWithThinkingFallback(cleanKey, resolved, base64Wav, enemies)
         }
         firstAttempt
+    }
+
+    private fun executeWithThinkingFallback(
+        apiKey: String,
+        model: String,
+        base64Wav: String,
+        enemies: List<EnemySlot>
+    ): Result<AudioCommandResult> {
+        val attempt = executeRecognize(apiKey, model, base64Wav, enemies, includeThinkingConfig = true)
+        if (attempt.isSuccess) return attempt
+        if (attempt.exceptionOrNull() is HttpBadRequestException) {
+            return executeRecognize(apiKey, model, base64Wav, enemies, includeThinkingConfig = false)
+        }
+        return attempt
     }
 
     private fun executeRecognize(
         apiKey: String,
         model: String,
         base64Wav: String,
-        enemies: List<EnemySlot>
+        enemies: List<EnemySlot>,
+        includeThinkingConfig: Boolean = true
     ): Result<AudioCommandResult> {
         val enemyLineupDesc = enemies.joinToString(", ") { slot ->
             val champName = slot.champion?.nameKo ?: "미지정"
@@ -124,6 +145,19 @@ class GeminiAudioCommandClient {
             {"heard":"transcribed Korean phrase","commands":[{"role":"TOP|JG|MID|BOT|SUP","action":"FLASH_DOWN|FLASH_UP|LUCIDITY_ON"}]}
         """.trimIndent()
 
+        val generationConfig = mutableMapOf<String, Any>(
+            "temperature" to 0.0,
+            "responseMimeType" to "application/json"
+        )
+        if (includeThinkingConfig) {
+            val lower = model.lowercase()
+            if ("gemini-2.5" in lower) {
+                generationConfig["thinkingConfig"] = mapOf("thinkingBudget" to 0)
+            } else if ("gemini-3" in lower || "gemini-4" in lower) {
+                generationConfig["thinkingConfig"] = mapOf("thinkingLevel" to "MINIMAL")
+            }
+        }
+
         val payload = mapOf(
             "contents" to listOf(
                 mapOf(
@@ -138,10 +172,7 @@ class GeminiAudioCommandClient {
                     )
                 )
             ),
-            "generationConfig" to mapOf(
-                "temperature" to 0.0,
-                "responseMimeType" to "application/json"
-            )
+            "generationConfig" to generationConfig
         )
 
         val body = gson.toJson(payload).toRequestBody("application/json; charset=utf-8".toMediaType())
@@ -153,53 +184,88 @@ class GeminiAudioCommandClient {
         return runCatching {
             client.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
+                if (resp.code == 400) {
+                    throw HttpBadRequestException("모델 $model 요청 오류 (HTTP 400): ${raw.replace("\n", " ").take(100)}")
+                }
                 if (resp.code == 404) {
                     throw HttpNotFoundException("모델 $model 없음")
                 }
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException("Gemini 음성 인식 실패 (HTTP ${resp.code}): ${raw.take(100)}")
+                    throw IllegalStateException("Gemini 음성 인식 실패 (HTTP ${resp.code}): ${raw.replace("\n", " ").take(100)}")
                 }
-                val parsed = gson.fromJson(raw, AudioGenResponse::class.java)
-                val text = parsed?.candidates
-                    ?.firstOrNull()
-                    ?.content
-                    ?.parts
-                    ?.firstOrNull()
-                    ?.text
-                    ?: "{}"
-                parseAudioCommandJson(text, enemies)
+                val text = extractResponseText(raw).ifBlank { "{}" }
+                parseAudioCommandJson(text, enemies, modelUsed = model)
             }
         }
     }
 
+    internal fun normalizePcm16(pcmSamples: ShortArray): ShortArray {
+        var maxAbs = 0
+        for (s in pcmSamples) {
+            val a = abs(s.toInt())
+            if (a > maxAbs) maxAbs = a
+        }
+        if (maxAbs !in 150..20000) return pcmSamples
+        val gain = (22000.0 / maxAbs.toDouble()).coerceAtMost(6.0)
+        return ShortArray(pcmSamples.size) { i ->
+            (pcmSamples[i].toDouble() * gain).roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+        }
+    }
+
+    internal fun extractResponseText(rawApiJson: String): String {
+        val parsed = runCatching { gson.fromJson(rawApiJson, AudioGenResponse::class.java) }.getOrNull()
+            ?: return ""
+        val parts = parsed.candidates?.firstOrNull()?.content?.parts.orEmpty()
+        val nonThought = parts.filter { it.thought != true && !it.text.isNullOrBlank() }
+        if (nonThought.isNotEmpty()) {
+            return nonThought.joinToString("\n") { it.text.orEmpty() }
+        }
+        return parts.lastOrNull { !it.text.isNullOrBlank() }?.text.orEmpty()
+    }
+
     internal fun parseAudioCommandJson(
         rawJson: String,
-        enemies: List<EnemySlot>
+        enemies: List<EnemySlot>,
+        modelUsed: String = ""
     ): AudioCommandResult {
-        val cleanJson = rawJson.trim()
+        var cleanJson = rawJson.trim()
             .removePrefix("```json")
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
+        val firstBrace = cleanJson.indexOf('{')
+        val lastBrace = cleanJson.lastIndexOf('}')
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+            cleanJson = cleanJson.substring(firstBrace, lastBrace + 1)
+        }
 
         val parsed = runCatching { gson.fromJson(cleanJson, AudioCommandJson::class.java) }.getOrNull()
-            ?: return AudioCommandResult("", emptyList())
+            ?: run {
+                val fallback = VoiceCommandParser.parse(listOf(cleanJson), enemies)
+                return AudioCommandResult(
+                    heardText = cleanJson.take(60),
+                    commands = fallback,
+                    modelUsed = modelUsed
+                )
+            }
 
         val heard = parsed.heard.orEmpty().trim()
         val directCommands = parsed.commands.orEmpty().mapNotNull { item ->
             val role = when (item.role?.uppercase()?.trim()) {
-                "TOP" -> EnemyRole.TOP
-                "JG", "JUNGLE" -> EnemyRole.JG
-                "MID", "MIDDLE" -> EnemyRole.MID
-                "BOT", "ADC", "BOTTOM" -> EnemyRole.BOT
-                "SUP", "SUPPORT", "UTILITY" -> EnemyRole.SUP
+                "TOP", "탑" -> EnemyRole.TOP
+                "JG", "JUNGLE", "정글" -> EnemyRole.JG
+                "MID", "MIDDLE", "미드" -> EnemyRole.MID
+                "BOT", "ADC", "BOTTOM", "원딜", "바텀", "봇" -> EnemyRole.BOT
+                "SUP", "SUPPORT", "UTILITY", "서폿", "서포터" -> EnemyRole.SUP
                 else -> null
             } ?: return@mapNotNull null
 
             val action = when (item.action?.uppercase()?.trim()) {
-                "FLASH_DOWN" -> VoiceAction.FLASH_DOWN
-                "FLASH_UP" -> VoiceAction.FLASH_UP
-                "LUCIDITY_ON" -> VoiceAction.LUCIDITY_ON
+                "FLASH_DOWN", "NO_FLASH", "FLASH_USED", "FLASH" -> VoiceAction.FLASH_DOWN
+                "FLASH_UP", "FLASH_CANCEL", "CANCEL" -> VoiceAction.FLASH_UP
+                "LUCIDITY_ON", "LUCIDITY", "IONIAN_BOOTS" -> VoiceAction.LUCIDITY_ON
                 else -> null
             } ?: return@mapNotNull null
 
@@ -220,7 +286,8 @@ class GeminiAudioCommandClient {
 
         return AudioCommandResult(
             heardText = heard,
-            commands = finalCommands
+            commands = finalCommands,
+            modelUsed = modelUsed
         )
     }
 
@@ -246,5 +313,6 @@ class GeminiAudioCommandClient {
         return byteBuf.array()
     }
 
+    private class HttpBadRequestException(msg: String) : IllegalStateException(msg)
     private class HttpNotFoundException(msg: String) : IllegalStateException(msg)
 }

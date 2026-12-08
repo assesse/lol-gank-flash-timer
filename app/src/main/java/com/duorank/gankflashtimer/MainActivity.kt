@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
             onStateChanged = viewModel::setVoiceListening,
             onSpeechActiveChanged = viewModel::setVoiceSpeechActive,
             onUtteranceCaptured = viewModel::handleCapturedAudioUtterance,
+            onSpeechTooShort = viewModel::onVoiceSpeechTooShort,
             onError = { msg ->
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
