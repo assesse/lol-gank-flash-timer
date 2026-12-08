@@ -215,10 +215,14 @@ class MainActivity : ComponentActivity() {
                         geminiTestStatus = uiState.geminiTestStatus,
                         isTestingRiot = uiState.isTestingRiot,
                         riotTestStatus = uiState.riotTestStatus,
+                        isGeneratingVoices = uiState.isGeneratingVoices,
+                        voiceGenStatus = uiState.voiceGenStatus,
+                        onSelectVoiceTone = viewModel::setVoiceTone,
+                        onGenerateGeminiVoices = viewModel::generateGeminiVoices,
                         onTestGemini = viewModel::testGeminiConnection,
                         onTestRiot = viewModel::testRiotConnection,
-                        onTestAlertSound = {
-                            val audible = viewModel.testAlertSound()
+                        onTestAlertSound = { tone ->
+                            val audible = viewModel.testAlertSound(tone)
                             if (!audible) {
                                 Toast.makeText(
                                     context,

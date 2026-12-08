@@ -1,6 +1,7 @@
 package com.duorank.gankflashtimer
 
 import com.duorank.gankflashtimer.data.ChampionRepository
+import com.duorank.gankflashtimer.data.GeminiTtsClient
 import com.duorank.gankflashtimer.data.GeminiVisionClient
 import com.duorank.gankflashtimer.data.RiotSpectatorClient
 import com.duorank.gankflashtimer.data.SettingsStore
@@ -11,6 +12,8 @@ import com.duorank.gankflashtimer.domain.EnemyRole
 import com.duorank.gankflashtimer.domain.EnemySlot
 import com.duorank.gankflashtimer.domain.EnemyStartSide
 import com.duorank.gankflashtimer.domain.FlashCalculator
+import com.duorank.gankflashtimer.domain.FlashVoiceBatcher
+import com.duorank.gankflashtimer.domain.FlashVoiceType
 import com.duorank.gankflashtimer.domain.GankAlertLevel
 import com.duorank.gankflashtimer.domain.JungleDatabase
 import com.duorank.gankflashtimer.domain.JungleTrackerEngine
@@ -221,11 +224,83 @@ class DomainVerificationTest {
         assertTrue(kMs.topQuadrantSec < zMs.topQuadrantSec)
         assertEquals(146, kMs.sixCampSec)
 
-        assertEquals("윗캠프 끝", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.TOP_QUADRANT_DONE, EnemyStartSide.TOP_SIDE))
-        assertEquals("아랫캠프 끝", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.TOP_QUADRANT_DONE, EnemyStartSide.BOT_SIDE))
-        assertEquals("오캠 완료", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.FIVE_CAMP, EnemyStartSide.UNKNOWN))
-        assertEquals("육캠 끝, 바텀 조심", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.SIX_CAMP, EnemyStartSide.UNKNOWN))
-        assertEquals("육캠 끝, 탑 쪽", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.SIX_CAMP, EnemyStartSide.BOT_SIDE))
+        assertEquals("윗캠프 정리 끝났습니다. 아래쪽 동선 주의하세요.", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.TOP_QUADRANT_DONE, EnemyStartSide.TOP_SIDE))
+        assertEquals("아랫캠프 정리 끝났습니다. 위쪽 동선 이동 중입니다.", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.TOP_QUADRANT_DONE, EnemyStartSide.BOT_SIDE))
+        assertEquals("5캠 끝났습니다. 시야 작업 준비하세요.", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.FIVE_CAMP, EnemyStartSide.UNKNOWN))
+        assertEquals("풀캠 끝날 시간입니다. 정글 대비하십시오.", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.SIX_CAMP, EnemyStartSide.UNKNOWN))
+        assertEquals("풀캠 끝날 시간입니다. 탑 쪽 동선입니다.", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.SIX_CAMP, EnemyStartSide.BOT_SIDE))
+    }
+
+    @Test
+    fun flashVoiceBatcherCoalescesMultiRoleAndPreventsDuplicates() {
+        val slots = listOf(
+            EnemySlot(EnemyRole.TOP, flashCastElapsedMs = null, flashEventId = 0L),
+            EnemySlot(EnemyRole.JG, flashCastElapsedMs = null, flashEventId = 0L),
+            EnemySlot(EnemyRole.MID, flashCastElapsedMs = 100L, flashEventId = 1L),
+            EnemySlot(EnemyRole.BOT, flashCastElapsedMs = 200L, flashEventId = 2L),
+            EnemySlot(EnemyRole.SUP, flashCastElapsedMs = 200L, flashEventId = 3L)
+        )
+        val a30 = mutableMapOf<EnemyRole, Long>()
+        val aUp = mutableMapOf<EnemyRole, Long>()
+
+        // BOT hits 30s while SUP is at 35s (within 8s coalesce window), MID is at 90s -> batch BOT+SUP once!
+        val ev30 = FlashVoiceBatcher.evaluate(
+            enemies = slots,
+            remainingByRole = mapOf(EnemyRole.MID to 90, EnemyRole.BOT to 30, EnemyRole.SUP to 35),
+            announced30sEventIds = a30,
+            announcedUpEventIds = aUp
+        )
+        assertEquals(1, ev30.size)
+        assertEquals(FlashVoiceType.SOON_30S, ev30[0].type)
+        assertEquals(listOf(EnemyRole.BOT, EnemyRole.SUP), ev30[0].roles)
+        assertEquals("원딜, 서폿 플 30초 남았습니다.", ev30[0].textKo)
+
+        // 5 seconds later when SUP reaches 30s, it MUST NOT repeat!
+        val ev30Dup = FlashVoiceBatcher.evaluate(
+            enemies = slots,
+            remainingByRole = mapOf(EnemyRole.MID to 85, EnemyRole.BOT to 25, EnemyRole.SUP to 30),
+            announced30sEventIds = a30,
+            announcedUpEventIds = aUp
+        )
+        assertTrue(ev30Dup.isEmpty())
+
+        // Later BOT hits 0s while SUP is at 4s (within 6s UP coalesce window) -> batch BOT+SUP UP once!
+        val evUp = FlashVoiceBatcher.evaluate(
+            enemies = slots,
+            remainingByRole = mapOf(EnemyRole.MID to 60, EnemyRole.BOT to 0, EnemyRole.SUP to 4),
+            announced30sEventIds = a30,
+            announcedUpEventIds = aUp
+        )
+        assertEquals(1, evUp.size)
+        assertEquals(FlashVoiceType.UP, evUp[0].type)
+        assertEquals("원딜, 서폿 플 돌았습니다.", evUp[0].textKo)
+
+        // 4 seconds later when SUP hits 0s, MUST NOT repeat!
+        val evUpDup = FlashVoiceBatcher.evaluate(
+            enemies = listOf(slots[2], slots[4]),
+            remainingByRole = mapOf(EnemyRole.MID to 56, EnemyRole.SUP to 0),
+            announced30sEventIds = a30,
+            announcedUpEventIds = aUp
+        )
+        assertTrue(evUpDup.isEmpty())
+    }
+
+    @Test
+    fun geminiTtsClientWavHeaderAndBundledMp3AssetsValid() {
+        val tts = GeminiTtsClient()
+        assertEquals(24000, tts.parseSampleRateFromMime("audio/L16;codec=pcm;rate=24000"))
+        assertEquals("gemini-3.8-flash-lite-tts", tts.pickBestTtsModel(listOf("gemini-2.5-flash", "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")))
+
+        val wav = tts.wrapPcmAsWav(ByteArray(100), sampleRate = 24000)
+        assertEquals(144, wav.size)
+        assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
+        assertEquals("WAVE", String(wav, 8, 4, Charsets.US_ASCII))
+
+        val rawDirCandidates = listOf(File("src/main/res/raw"), File("app/src/main/res/raw"))
+        val rawDir = rawDirCandidates.firstOrNull { it.exists() } ?: error("res/raw not found")
+        val mp3s = rawDir.listFiles { f -> f.extension == "mp3" }.orEmpty()
+        assertEquals(34, mp3s.size)
+        assertTrue(mp3s.all { it.length() > 3000L })
     }
 
     @Test

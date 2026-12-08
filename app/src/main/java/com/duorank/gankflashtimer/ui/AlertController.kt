@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -15,7 +16,14 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.duorank.gankflashtimer.R
 import com.duorank.gankflashtimer.domain.AlertMode
+import com.duorank.gankflashtimer.domain.EnemyRole
+import com.duorank.gankflashtimer.domain.FlashVoiceEvent
+import com.duorank.gankflashtimer.domain.FlashVoiceType
+import com.duorank.gankflashtimer.domain.VoiceLine
+import com.duorank.gankflashtimer.domain.VoiceTone
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.PI
@@ -46,6 +54,9 @@ class AlertController(context: Context) {
         Thread(runnable, "AlertAudioThread").apply { isDaemon = true }
     }
 
+    private var activeMediaPlayer: MediaPlayer? = null
+    private val playerLock = Any()
+
     @Volatile
     private var ttsReady = false
 
@@ -67,8 +78,8 @@ class AlertController(context: Context) {
                 if (status == TextToSpeech.SUCCESS) {
                     val engine = tts ?: return@TextToSpeech
                     val res = engine.setLanguage(Locale.KOREAN)
-                    engine.setSpeechRate(1.18f)
-                    engine.setPitch(1.02f)
+                    engine.setSpeechRate(1.12f)
+                    engine.setPitch(1.0f)
                     engine.setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -77,19 +88,16 @@ class AlertController(context: Context) {
                     )
                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
-                            isTtsSpeaking = true
-                            mainHandler.post { onSpeakingStateChanged?.invoke(true) }
+                            notifySpeaking(true)
                         }
 
                         override fun onDone(utteranceId: String?) {
-                            isTtsSpeaking = false
-                            mainHandler.postDelayed({ onSpeakingStateChanged?.invoke(false) }, 350L)
+                            mainHandler.postDelayed({ notifySpeaking(false) }, 300L)
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
-                            isTtsSpeaking = false
-                            mainHandler.post { onSpeakingStateChanged?.invoke(false) }
+                            notifySpeaking(false)
                         }
                     })
                     ttsReady = (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED)
@@ -98,31 +106,226 @@ class AlertController(context: Context) {
         }
     }
 
+    private fun notifySpeaking(speaking: Boolean) {
+        isTtsSpeaking = speaking
+        mainHandler.post { onSpeakingStateChanged?.invoke(speaking) }
+    }
+
     fun isMediaVolumeAudible(): Boolean {
         val am = audioManager ?: return true
         return am.getStreamVolume(AudioManager.STREAM_MUSIC) > 0
     }
 
-    fun speakShort(text: String, mode: AlertMode, vibrate: Boolean = true) {
+    fun cachedFileForKey(tone: VoiceTone, cacheKey: String): File {
+        return File(appContext.filesDir, "voice_cache/${tone.cacheDirName}/$cacheKey.wav")
+    }
+
+    fun cachedCampFile(tone: VoiceTone, line: VoiceLine): File {
+        return cachedFileForKey(tone, "camp_${line.key}")
+    }
+
+    fun playCachedOrBundledCamp(
+        line: VoiceLine,
+        tone: VoiceTone,
+        mode: AlertMode,
+        vibrate: Boolean = true
+    ) {
         if (mode == AlertMode.VISUAL_ONLY) return
-        if (vibrate) {
-            vibratePattern(longArrayOf(0, 70))
-        }
+        if (vibrate) vibratePattern(longArrayOf(0, 75))
         if (mode != AlertMode.SOUND_VIBRATE) return
 
+        val cached = cachedCampFile(tone, line)
+        if (cached.exists() && cached.length() > 1000L && playAudioFile(cached)) {
+            return
+        }
+        val rawId = rawResForCamp(tone, line)
+        if (playRawRes(rawId)) {
+            return
+        }
+        speakFallbackTts(line.textKo)
+    }
+
+    fun playCachedOrBundledFlash(
+        event: FlashVoiceEvent,
+        tone: VoiceTone,
+        mode: AlertMode
+    ) {
+        if (mode == AlertMode.VISUAL_ONLY) return
+        vibratePattern(
+            if (event.type == FlashVoiceType.UP) longArrayOf(0, 85, 60, 85)
+            else longArrayOf(0, 65)
+        )
+        if (mode != AlertMode.SOUND_VIBRATE) return
+
+        val cached = cachedFileForKey(tone, event.cacheKey)
+        if (cached.exists() && cached.length() > 1000L && playAudioFile(cached)) {
+            return
+        }
+        val rawId = rawResForFlash(tone, event.roles, event.type)
+        if (rawId != null && playRawRes(rawId)) {
+            return
+        }
+        speakFallbackTts(event.textKo)
+    }
+
+    fun triggerTestVoice(tone: VoiceTone, mode: AlertMode): Boolean {
+        val targetMode = if (mode == AlertMode.VISUAL_ONLY) AlertMode.SOUND_VIBRATE else mode
+        triggerGankDangerAlert(targetMode)
+        mainHandler.postDelayed({
+            playCachedOrBundledCamp(VoiceLine.SIX_CAMP_BOT, tone, targetMode, vibrate = false)
+        }, 520L)
+        return isMediaVolumeAudible()
+    }
+
+    private fun playAudioFile(file: File): Boolean {
+        return runCatching {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(file.absolutePath)
+                prepare()
+            }
+            startManagedPlayer(mp)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun playRawRes(resId: Int): Boolean {
+        return runCatching {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                val afd = appContext.resources.openRawResourceFd(resId)
+                    ?: throw IllegalStateException("Missing raw res")
+                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                afd.close()
+                prepare()
+            }
+            startManagedPlayer(mp)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun startManagedPlayer(mp: MediaPlayer) {
+        synchronized(playerLock) {
+            runCatching {
+                activeMediaPlayer?.stop()
+                activeMediaPlayer?.release()
+            }
+            activeMediaPlayer = mp
+        }
+        mp.setOnCompletionListener { player ->
+            synchronized(playerLock) {
+                if (activeMediaPlayer === player) activeMediaPlayer = null
+            }
+            runCatching { player.release() }
+            mainHandler.postDelayed({ notifySpeaking(false) }, 300L)
+        }
+        mp.setOnErrorListener { player, _, _ ->
+            synchronized(playerLock) {
+                if (activeMediaPlayer === player) activeMediaPlayer = null
+            }
+            runCatching { player.release() }
+            notifySpeaking(false)
+            true
+        }
+        notifySpeaking(true)
+        mp.start()
+    }
+
+    private fun speakFallbackTts(text: String) {
         if (ttsReady) {
             val engine = tts
             if (engine != null) {
                 val params = Bundle().apply {
                     putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
                 }
-                val id = "camp_${System.currentTimeMillis()}"
-                engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, id)
+                engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, "fb_${System.currentTimeMillis()}")
                 return
             }
         }
-        // Fallback chime if TTS engine isn't ready yet
-        playNotesAsync(listOf(NoteSpec(880.0, 100, 40), NoteSpec(1046.50, 130, 0)))
+        playNotesAsync(listOf(NoteSpec(880.0, 95, 40), NoteSpec(1174.66, 130, 0)))
+    }
+
+    private fun rawResForCamp(tone: VoiceTone, line: VoiceLine): Int {
+        return when (tone) {
+            VoiceTone.FEMALE -> when (line) {
+                VoiceLine.TOP_QUADRANT_DONE -> R.raw.voice_f_top
+                VoiceLine.BOT_QUADRANT_DONE -> R.raw.voice_f_bot
+                VoiceLine.FIVE_CAMP -> R.raw.voice_f_five
+                VoiceLine.SIX_CAMP_BOT -> R.raw.voice_f_six_bot
+                VoiceLine.SIX_CAMP_TOP -> R.raw.voice_f_six_top
+            }
+            VoiceTone.MALE -> when (line) {
+                VoiceLine.TOP_QUADRANT_DONE -> R.raw.voice_m_top
+                VoiceLine.BOT_QUADRANT_DONE -> R.raw.voice_m_bot
+                VoiceLine.FIVE_CAMP -> R.raw.voice_m_five
+                VoiceLine.SIX_CAMP_BOT -> R.raw.voice_m_six_bot
+                VoiceLine.SIX_CAMP_TOP -> R.raw.voice_m_six_top
+            }
+        }
+    }
+
+    private fun rawResForFlash(
+        tone: VoiceTone,
+        roles: List<EnemyRole>,
+        type: FlashVoiceType
+    ): Int? {
+        val key = when {
+            roles == listOf(EnemyRole.BOT, EnemyRole.SUP) -> "bot_sup"
+            roles.size == 1 -> roles.first().label.lowercase()
+            else -> return null
+        }
+        return when (tone) {
+            VoiceTone.FEMALE -> when (type) {
+                FlashVoiceType.UP -> when (key) {
+                    "top" -> R.raw.flash_f_up_top
+                    "jg" -> R.raw.flash_f_up_jg
+                    "mid" -> R.raw.flash_f_up_mid
+                    "bot" -> R.raw.flash_f_up_bot
+                    "sup" -> R.raw.flash_f_up_sup
+                    "bot_sup" -> R.raw.flash_f_up_bot_sup
+                    else -> null
+                }
+                FlashVoiceType.SOON_30S -> when (key) {
+                    "top" -> R.raw.flash_f_30s_top
+                    "jg" -> R.raw.flash_f_30s_jg
+                    "mid" -> R.raw.flash_f_30s_mid
+                    "bot" -> R.raw.flash_f_30s_bot
+                    "sup" -> R.raw.flash_f_30s_sup
+                    "bot_sup" -> R.raw.flash_f_30s_bot_sup
+                    else -> null
+                }
+            }
+            VoiceTone.MALE -> when (type) {
+                FlashVoiceType.UP -> when (key) {
+                    "top" -> R.raw.flash_m_up_top
+                    "jg" -> R.raw.flash_m_up_jg
+                    "mid" -> R.raw.flash_m_up_mid
+                    "bot" -> R.raw.flash_m_up_bot
+                    "sup" -> R.raw.flash_m_up_sup
+                    "bot_sup" -> R.raw.flash_m_up_bot_sup
+                    else -> null
+                }
+                FlashVoiceType.SOON_30S -> when (key) {
+                    "top" -> R.raw.flash_m_30s_top
+                    "jg" -> R.raw.flash_m_30s_jg
+                    "mid" -> R.raw.flash_m_30s_mid
+                    "bot" -> R.raw.flash_m_30s_bot
+                    "sup" -> R.raw.flash_m_30s_sup
+                    "bot_sup" -> R.raw.flash_m_30s_bot_sup
+                    else -> null
+                }
+            }
+        }
     }
 
     fun triggerGankDangerAlert(mode: AlertMode) {
@@ -152,34 +355,12 @@ class AlertController(context: Context) {
         }
     }
 
-    fun triggerFlashUpAlert(mode: AlertMode) {
-        if (mode == AlertMode.VISUAL_ONLY) return
-        vibratePattern(longArrayOf(0, 75))
-        if (mode == AlertMode.SOUND_VIBRATE) {
-            playNotesAsync(
-                listOf(
-                    NoteSpec(1046.50, 85, 45),
-                    NoteSpec(1318.51, 140, 0)
-                )
-            )
-        }
-    }
-
     fun triggerUiConfirm(mode: AlertMode) {
         if (mode == AlertMode.VISUAL_ONLY) return
         vibratePattern(longArrayOf(0, 45))
         if (mode == AlertMode.SOUND_VIBRATE) {
             playNotesAsync(listOf(NoteSpec(987.77, 90, 0)))
         }
-    }
-
-    fun triggerTestAlert(mode: AlertMode): Boolean {
-        val targetMode = if (mode == AlertMode.VISUAL_ONLY) AlertMode.SOUND_VIBRATE else mode
-        triggerGankDangerAlert(targetMode)
-        mainHandler.postDelayed({
-            speakShort("육캠 끝, 바텀 조심", targetMode, vibrate = false)
-        }, 500L)
-        return isMediaVolumeAudible()
     }
 
     private fun playNotesAsync(notes: List<NoteSpec>) {
@@ -246,6 +427,13 @@ class AlertController(context: Context) {
 
     fun release() {
         runCatching { executor.shutdownNow() }
+        synchronized(playerLock) {
+            runCatching {
+                activeMediaPlayer?.stop()
+                activeMediaPlayer?.release()
+            }
+            activeMediaPlayer = null
+        }
         runCatching {
             tts?.stop()
             tts?.shutdown()
@@ -269,7 +457,7 @@ class AlertController(context: Context) {
             }
             val out = ShortArray(totalSamples)
             var cursor = 0
-            val fadeSamples = (sampleRate * 12) / 1000 // 12ms smooth envelope
+            val fadeSamples = (sampleRate * 12) / 1000
 
             for (note in notes) {
                 val noteSamples = (note.durationMs * sampleRate) / 1000

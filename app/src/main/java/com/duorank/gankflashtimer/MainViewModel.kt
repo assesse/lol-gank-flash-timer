@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.duorank.gankflashtimer.data.AppSettings
 import com.duorank.gankflashtimer.data.ChampionRepository
+import com.duorank.gankflashtimer.data.GeminiTtsClient
 import com.duorank.gankflashtimer.data.GeminiVisionClient
 import com.duorank.gankflashtimer.data.LoadingScanResult
 import com.duorank.gankflashtimer.data.RiotSpectatorClient
@@ -20,6 +21,9 @@ import com.duorank.gankflashtimer.domain.EnemyRole
 import com.duorank.gankflashtimer.domain.EnemySlot
 import com.duorank.gankflashtimer.domain.EnemyStartSide
 import com.duorank.gankflashtimer.domain.FlashCalculator
+import com.duorank.gankflashtimer.domain.FlashVoiceBatcher
+import com.duorank.gankflashtimer.domain.FlashVoiceEvent
+import com.duorank.gankflashtimer.domain.FlashVoiceType
 import com.duorank.gankflashtimer.domain.GankAlertLevel
 import com.duorank.gankflashtimer.domain.JungleDatabase
 import com.duorank.gankflashtimer.domain.JungleTrackerEngine
@@ -29,6 +33,8 @@ import com.duorank.gankflashtimer.domain.SightedZone
 import com.duorank.gankflashtimer.domain.TeamSide
 import com.duorank.gankflashtimer.domain.VoiceAction
 import com.duorank.gankflashtimer.domain.VoiceCommandParser
+import com.duorank.gankflashtimer.domain.VoiceLine
+import com.duorank.gankflashtimer.domain.VoiceTone
 import com.duorank.gankflashtimer.ui.AlertController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class AppScreen {
     SETUP,
@@ -85,9 +92,11 @@ data class MainUiState(
     val isTestingRiot: Boolean = false,
     val riotTestStatus: String? = null,
 
-    // Voice Command HUD State
+    // Voice Command & TTS Generation State
     val isVoiceListening: Boolean = false,
-    val lastVoiceFeedback: String? = null
+    val lastVoiceFeedback: String? = null,
+    val isGeneratingVoices: Boolean = false,
+    val voiceGenStatus: String? = null
 ) {
     val enemyJungler: Champion?
         get() = enemies.firstOrNull { it.role == EnemyRole.JG }?.champion
@@ -120,6 +129,7 @@ data class MainUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsStore = SettingsStore(application)
     private val geminiClient = GeminiVisionClient()
+    private val geminiTtsClient = GeminiTtsClient()
     private val riotClient = RiotSpectatorClient()
     private val alertController = AlertController(application)
 
@@ -131,6 +141,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var gameClockAnchorElapsedMs: Long = 0L
     private var lastAlertLevel: GankAlertLevel = GankAlertLevel.SAFE
     private val firedMilestones = mutableSetOf<ClearMilestone>()
+    private val announced30sEventIds = mutableMapOf<EnemyRole, Long>()
+    private val announcedUpEventIds = mutableMapOf<EnemyRole, Long>()
+    private val prefetchingKeys = mutableSetOf<String>()
+    private var nextFlashEventId: Long = 1L
     private val lastVoiceTriggerAtMs = mutableMapOf<Pair<EnemyRole, VoiceAction>, Long>()
     private var voiceFeedbackSetAtMs: Long = 0L
 
@@ -167,28 +181,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     current.gameTimeSec
                 }
 
-                // Auto-clear expired Flash cooldowns and notify user subtly
-                var anyFlashCameUp = false
-                val updatedEnemies = current.enemies.map { slot ->
+                // Compute remaining Flash seconds BEFORE clearing expired timers so coalesced UP announcements fire cleanly
+                val remainingByRole = mutableMapOf<EnemyRole, Int>()
+                for (slot in current.enemies) {
                     if (slot.isFlashOnCooldown) {
-                        val rem = FlashCalculator.remainingFlashSec(
+                        remainingByRole[slot.role] = FlashCalculator.remainingFlashSec(
                             castElapsedMs = slot.flashCastElapsedMs,
                             nowElapsedMs = now,
                             hasCosmicInsight = slot.hasCosmicInsight,
                             hasLucidityBoots = slot.hasLucidityBoots
                         )
+                    }
+                }
+
+                var spokenFlashThisTick = false
+                if (current.screen == AppScreen.IN_GAME) {
+                    val flashEvents = FlashVoiceBatcher.evaluate(
+                        enemies = current.enemies,
+                        remainingByRole = remainingByRole,
+                        announced30sEventIds = announced30sEventIds,
+                        announcedUpEventIds = announcedUpEventIds
+                    )
+                    if (flashEvents.isNotEmpty()) {
+                        spokenFlashThisTick = true
+                        // Prioritize UP event if both occur simultaneously
+                        val primary = flashEvents.first()
+                        playFlashEventWithLatencyGuard(primary, current.settings.voiceTone, current.settings.alertMode)
+                    }
+
+                    // Silently pre-cache upcoming dynamic multi-role Flash callouts when Gemini key is set
+                    val geminiKey = current.settings.geminiApiKey.trim()
+                    if (geminiKey.isNotEmpty()) {
+                        val upcoming = FlashVoiceBatcher.upcomingToPrefetch(
+                            enemies = current.enemies,
+                            remainingByRole = remainingByRole,
+                            announced30sEventIds = announced30sEventIds,
+                            announcedUpEventIds = announcedUpEventIds
+                        )
+                        for (u in upcoming) {
+                            prefetchDynamicFlashClip(geminiKey, current.settings.voiceTone, u)
+                        }
+                    }
+                }
+
+                val updatedEnemies = current.enemies.map { slot ->
+                    if (slot.isFlashOnCooldown) {
+                        val rem = remainingByRole[slot.role] ?: 0
                         if (rem <= 0) {
-                            anyFlashCameUp = true
-                            slot.copy(flashCastElapsedMs = null, flashCastGameSec = null)
+                            slot.copy(flashCastElapsedMs = null, flashCastGameSec = null, flashEventId = 0L)
                         } else {
                             slot
                         }
                     } else {
                         slot
                     }
-                }
-                if (anyFlashCameUp && current.screen == AppScreen.IN_GAME) {
-                    alertController.triggerFlashUpAlert(current.settings.alertMode)
                 }
 
                 // Clear expired 25s sighted zone
@@ -222,8 +268,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (milestone !in firedMilestones) {
                             if (computedGameSec in sec..(sec + 4)) {
                                 firedMilestones.add(milestone)
-                                val speech = JungleTrackerEngine.milestoneVoiceText(milestone, current.enemyStartSide)
-                                alertController.speakShort(speech, current.settings.alertMode)
+                                val line = JungleTrackerEngine.milestoneVoiceLine(milestone, current.enemyStartSide)
+                                if (!spokenFlashThisTick) {
+                                    playCampLineWithLatencyGuard(line, current.settings.voiceTone, current.settings.alertMode)
+                                }
                                 spokeMilestoneThisTick = true
                             } else if (computedGameSec > sec + 4) {
                                 // User jumped clock past this milestone: mark silently without speaking stale callout
@@ -232,7 +280,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    if (!spokeMilestoneThisTick) {
+                    if (!spokeMilestoneThisTick && !spokenFlashThisTick) {
                         if (tracker.alertLevel == GankAlertLevel.DANGER &&
                             lastAlertLevel != GankAlertLevel.DANGER
                         ) {
@@ -367,7 +415,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startGame() {
         lastAlertLevel = GankAlertLevel.SAFE
         firedMilestones.clear()
+        announced30sEventIds.clear()
+        announcedUpEventIds.clear()
         _uiState.update { it.copy(screen = AppScreen.IN_GAME) }
+
+        val st = _uiState.value
+        val geminiKey = st.settings.geminiApiKey.trim()
+        if (geminiKey.isNotEmpty()) {
+            prefetchCampVoicesInBackground(geminiKey, st.settings.voiceTone)
+        }
     }
 
     fun backToSetup() {
@@ -497,11 +553,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 gameClockAnchorElapsedMs = now
             }
 
+            val eventId = nextFlashEventId++
             val updated = st.enemies.map {
                 if (it.role == role) {
                     it.copy(
                         flashCastElapsedMs = now,
-                        flashCastGameSec = st.gameTimeSec
+                        flashCastGameSec = st.gameTimeSec,
+                        flashEventId = eventId
                     )
                 } else it
             }
@@ -529,10 +587,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelFlash(role: EnemyRole) {
+        announced30sEventIds.remove(role)
+        announcedUpEventIds.remove(role)
         _uiState.update { st ->
             val updated = st.enemies.map { slot ->
                 if (slot.role == role) {
-                    slot.copy(flashCastElapsedMs = null, flashCastGameSec = null)
+                    slot.copy(flashCastElapsedMs = null, flashCastGameSec = null, flashEventId = 0L)
                 } else slot
             }
             st.copy(enemies = updated)
@@ -594,8 +654,195 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         alertController.triggerUiConfirm(next)
     }
 
-    fun testAlertSound(): Boolean {
-        return alertController.triggerTestAlert(_uiState.value.settings.alertMode)
+    fun setVoiceTone(tone: VoiceTone) {
+        settingsStore.saveVoiceTone(tone)
+        _uiState.update {
+            it.copy(
+                settings = it.settings.copy(voiceTone = tone),
+                voiceGenStatus = null
+            )
+        }
+    }
+
+    fun testAlertSound(toneOverride: VoiceTone? = null): Boolean {
+        val st = _uiState.value
+        val tone = toneOverride ?: st.settings.voiceTone
+        return alertController.triggerTestVoice(tone, st.settings.alertMode)
+    }
+
+    fun generateGeminiVoices(apiKey: String, tone: VoiceTone) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            _uiState.update { it.copy(voiceGenStatus = "Gemini API 키를 먼저 입력해 주세요.") }
+            return
+        }
+        setVoiceTone(tone)
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isGeneratingVoices = true,
+                    voiceGenStatus = "Gemini ${tone.labelKo} 음성 생성 중 (0/11)..."
+                )
+            }
+            val targets = buildList {
+                VoiceLine.entries.forEach { add("camp_${it.key}" to it.textKo) }
+                listOf(
+                    listOf(EnemyRole.BOT) to FlashVoiceType.SOON_30S,
+                    listOf(EnemyRole.SUP) to FlashVoiceType.SOON_30S,
+                    listOf(EnemyRole.BOT, EnemyRole.SUP) to FlashVoiceType.SOON_30S,
+                    listOf(EnemyRole.BOT) to FlashVoiceType.UP,
+                    listOf(EnemyRole.SUP) to FlashVoiceType.UP,
+                    listOf(EnemyRole.BOT, EnemyRole.SUP) to FlashVoiceType.UP
+                ).forEach { (roles, type) ->
+                    add(
+                        FlashVoiceBatcher.buildCacheKey(roles, type) to
+                            FlashVoiceBatcher.buildFlashText(roles, type)
+                    )
+                }
+            }
+
+            val latencies = mutableListOf<Long>()
+            var lastErr: String? = null
+            for ((idx, pair) in targets.withIndex()) {
+                val (cacheKey, textKo) = pair
+                val outFile = alertController.cachedFileForKey(tone, cacheKey)
+                val res = geminiTtsClient.synthesizeTextToFile(
+                    apiKey = cleanKey,
+                    textKo = textKo,
+                    tone = tone,
+                    outFile = outFile
+                )
+                res.fold(
+                    onSuccess = { ms -> latencies.add(ms) },
+                    onFailure = { e -> lastErr = e.message }
+                )
+                _uiState.update {
+                    it.copy(voiceGenStatus = "Gemini ${tone.labelKo} 음성 생성 중 (${idx + 1}/${targets.size})...")
+                }
+            }
+
+            if (latencies.isNotEmpty()) {
+                val avgMs = latencies.average().toLong()
+                _uiState.update {
+                    it.copy(
+                        isGeneratingVoices = false,
+                        voiceGenStatus = "✓ Gemini ${tone.labelKo} ${latencies.size}개 캐시 완료 (평균 ${avgMs}ms)"
+                    )
+                }
+                alertController.playCachedOrBundledCamp(
+                    line = VoiceLine.SIX_CAMP_BOT,
+                    tone = tone,
+                    mode = _uiState.value.settings.alertMode,
+                    vibrate = false
+                )
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isGeneratingVoices = false,
+                        voiceGenStatus = "생성 실패 (내장 Neural 음성으로 대체됨): ${lastErr ?: "네트워크 오류"}"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun playCampLineWithLatencyGuard(line: VoiceLine, tone: VoiceTone, mode: AlertMode) {
+        if (mode != AlertMode.SOUND_VIBRATE) {
+            alertController.playCachedOrBundledCamp(line, tone, mode)
+            return
+        }
+        val cached = alertController.cachedCampFile(tone, line)
+        val geminiKey = _uiState.value.settings.geminiApiKey.trim()
+        if ((cached.exists() && cached.length() > 1000L) || geminiKey.isEmpty()) {
+            alertController.playCachedOrBundledCamp(line, tone, mode)
+            return
+        }
+        // Race Gemini TTS against 950ms budget: if <= 950ms play Gemini WAV; else play instant bundled Neural MP3
+        viewModelScope.launch {
+            val ms = withTimeoutOrNull(GEMINI_LIVE_BUDGET_MS) {
+                geminiTtsClient.synthesizeTextToFile(
+                    apiKey = geminiKey,
+                    textKo = line.textKo,
+                    tone = tone,
+                    outFile = cached
+                ).getOrNull()
+            }
+            if (ms == null) {
+                alertController.playCachedOrBundledCamp(line, tone, mode)
+                // Finish caching quietly in background for next game
+                launch {
+                    geminiTtsClient.synthesizeTextToFile(geminiKey, textKo = line.textKo, tone = tone, outFile = cached)
+                }
+            } else {
+                alertController.playCachedOrBundledCamp(line, tone, mode)
+            }
+        }
+    }
+
+    private fun playFlashEventWithLatencyGuard(event: FlashVoiceEvent, tone: VoiceTone, mode: AlertMode) {
+        if (mode != AlertMode.SOUND_VIBRATE) {
+            alertController.playCachedOrBundledFlash(event, tone, mode)
+            return
+        }
+        val cached = alertController.cachedFileForKey(tone, event.cacheKey)
+        val geminiKey = _uiState.value.settings.geminiApiKey.trim()
+        if ((cached.exists() && cached.length() > 1000L) || geminiKey.isEmpty()) {
+            alertController.playCachedOrBundledFlash(event, tone, mode)
+            return
+        }
+        viewModelScope.launch {
+            val ms = withTimeoutOrNull(GEMINI_LIVE_BUDGET_MS) {
+                geminiTtsClient.synthesizeTextToFile(
+                    apiKey = geminiKey,
+                    textKo = event.textKo,
+                    tone = tone,
+                    outFile = cached
+                ).getOrNull()
+            }
+            if (ms == null) {
+                alertController.playCachedOrBundledFlash(event, tone, mode)
+                launch {
+                    geminiTtsClient.synthesizeTextToFile(geminiKey, textKo = event.textKo, tone = tone, outFile = cached)
+                }
+            } else {
+                alertController.playCachedOrBundledFlash(event, tone, mode)
+            }
+        }
+    }
+
+    private fun prefetchCampVoicesInBackground(apiKey: String, tone: VoiceTone) {
+        viewModelScope.launch {
+            for (line in VoiceLine.entries) {
+                val out = alertController.cachedCampFile(tone, line)
+                if (!out.exists() || out.length() <= 1000L) {
+                    geminiTtsClient.synthesizeTextToFile(
+                        apiKey = apiKey,
+                        textKo = line.textKo,
+                        tone = tone,
+                        outFile = out
+                    )
+                }
+            }
+        }
+    }
+
+    private fun prefetchDynamicFlashClip(apiKey: String, tone: VoiceTone, event: FlashVoiceEvent) {
+        val out = alertController.cachedFileForKey(tone, event.cacheKey)
+        if (out.exists() && out.length() > 1000L) return
+        val lockKey = "${tone.cacheDirName}_${event.cacheKey}"
+        if (!prefetchingKeys.add(lockKey)) return
+        viewModelScope.launch {
+            try {
+                geminiTtsClient.synthesizeTextToFile(
+                    apiKey = apiKey,
+                    textKo = event.textKo,
+                    tone = tone,
+                    outFile = out
+                )
+            } finally {
+                prefetchingKeys.remove(lockKey)
+            }
+        }
     }
 
     fun setVoiceListening(active: Boolean) {
@@ -995,5 +1242,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         alertController.release()
+    }
+
+    companion object {
+        private const val GEMINI_LIVE_BUDGET_MS = 950L
     }
 }

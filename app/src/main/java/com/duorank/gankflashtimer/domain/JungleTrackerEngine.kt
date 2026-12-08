@@ -47,13 +47,18 @@ object JungleTrackerEngine {
         )
     }
 
-    fun milestoneVoiceText(milestone: ClearMilestone, startSide: EnemyStartSide): String = when (milestone) {
+    fun milestoneVoiceLine(milestone: ClearMilestone, startSide: EnemyStartSide): VoiceLine = when (milestone) {
         ClearMilestone.TOP_QUADRANT_DONE ->
-            if (startSide == EnemyStartSide.BOT_SIDE) "아랫캠프 끝" else "윗캠프 끝"
-        ClearMilestone.FIVE_CAMP -> "오캠 완료"
+            if (startSide == EnemyStartSide.BOT_SIDE) VoiceLine.BOT_QUADRANT_DONE
+            else VoiceLine.TOP_QUADRANT_DONE
+        ClearMilestone.FIVE_CAMP -> VoiceLine.FIVE_CAMP
         ClearMilestone.SIX_CAMP ->
-            if (startSide == EnemyStartSide.BOT_SIDE) "육캠 끝, 탑 쪽" else "육캠 끝, 바텀 조심"
+            if (startSide == EnemyStartSide.BOT_SIDE) VoiceLine.SIX_CAMP_TOP
+            else VoiceLine.SIX_CAMP_BOT
     }
+
+    fun milestoneVoiceText(milestone: ClearMilestone, startSide: EnemyStartSide): String =
+        milestoneVoiceLine(milestone, startSide).textKo
 
     /**
      * Enemy Top-Side jungle buff coordinate (used for minimap tap hit-testing and markers)

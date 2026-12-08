@@ -3,6 +3,7 @@ package com.duorank.gankflashtimer.data
 import android.content.Context
 import com.duorank.gankflashtimer.domain.AlertMode
 import com.duorank.gankflashtimer.domain.TeamSide
+import com.duorank.gankflashtimer.domain.VoiceTone
 
 data class AppSettings(
     val geminiApiKey: String = "",
@@ -11,7 +12,8 @@ data class AppSettings(
     val myRiotId: String = "",
     val riotPlatform: String = "kr",
     val teamSide: TeamSide = TeamSide.BLUE,
-    val alertMode: AlertMode = AlertMode.SOUND_VIBRATE
+    val alertMode: AlertMode = AlertMode.SOUND_VIBRATE,
+    val voiceTone: VoiceTone = VoiceTone.FEMALE
 )
 
 class SettingsStore(context: Context) {
@@ -25,6 +27,7 @@ class SettingsStore(context: Context) {
         }
         val sideName = prefs.getString(KEY_TEAM_SIDE, TeamSide.BLUE.name) ?: TeamSide.BLUE.name
         val alertName = prefs.getString(KEY_ALERT_MODE, AlertMode.SOUND_VIBRATE.name) ?: AlertMode.SOUND_VIBRATE.name
+        val toneName = prefs.getString(KEY_VOICE_TONE, VoiceTone.FEMALE.name) ?: VoiceTone.FEMALE.name
 
         return AppSettings(
             geminiApiKey = prefs.getString(KEY_GEMINI_API_KEY, "") ?: "",
@@ -33,7 +36,8 @@ class SettingsStore(context: Context) {
             myRiotId = prefs.getString(KEY_MY_RIOT_ID, "") ?: "",
             riotPlatform = prefs.getString(KEY_RIOT_PLATFORM, "kr") ?: "kr",
             teamSide = runCatching { TeamSide.valueOf(sideName) }.getOrDefault(TeamSide.BLUE),
-            alertMode = runCatching { AlertMode.valueOf(alertName) }.getOrDefault(AlertMode.SOUND_VIBRATE)
+            alertMode = runCatching { AlertMode.valueOf(alertName) }.getOrDefault(AlertMode.SOUND_VIBRATE),
+            voiceTone = runCatching { VoiceTone.valueOf(toneName) }.getOrDefault(VoiceTone.FEMALE)
         )
     }
 
@@ -61,6 +65,10 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_ALERT_MODE, alertMode.name).apply()
     }
 
+    fun saveVoiceTone(voiceTone: VoiceTone) {
+        prefs.edit().putString(KEY_VOICE_TONE, voiceTone.name).apply()
+    }
+
     companion object {
         const val DEFAULT_RIOT_API_KEY = ""
 
@@ -71,5 +79,6 @@ class SettingsStore(context: Context) {
         private const val KEY_RIOT_PLATFORM = "riot_platform"
         private const val KEY_TEAM_SIDE = "team_side"
         private const val KEY_ALERT_MODE = "alert_mode"
+        private const val KEY_VOICE_TONE = "voice_tone"
     }
 }

@@ -7,12 +7,12 @@ enum class TeamSide(val labelKo: String) {
     RED("레드팀")
 }
 
-enum class EnemyRole(val label: String) {
-    TOP("TOP"),
-    JG("JG"),
-    MID("MID"),
-    BOT("BOT"),
-    SUP("SUP")
+enum class EnemyRole(val label: String, val spokenKo: String) {
+    TOP("TOP", "탑"),
+    JG("JG", "정글"),
+    MID("MID", "미드"),
+    BOT("BOT", "원딜"),
+    SUP("SUP", "서폿")
 }
 
 enum class CosmicSource {
@@ -27,6 +27,23 @@ enum class AlertMode(val labelKo: String) {
     SOUND_VIBRATE("소리+진동"),
     VIBRATE_ONLY("진동"),
     VISUAL_ONLY("무음")
+}
+
+enum class VoiceTone(
+    val labelKo: String,
+    val geminiVoiceName: String,
+    val cacheDirName: String
+) {
+    FEMALE("여성 비서", "Kore", "female"),
+    MALE("남성 관제관", "Orus", "male")
+}
+
+enum class VoiceLine(val key: String, val textKo: String) {
+    TOP_QUADRANT_DONE("top", "윗캠프 정리 끝났습니다. 아래쪽 동선 주의하세요."),
+    BOT_QUADRANT_DONE("bot", "아랫캠프 정리 끝났습니다. 위쪽 동선 이동 중입니다."),
+    FIVE_CAMP("five", "5캠 끝났습니다. 시야 작업 준비하세요."),
+    SIX_CAMP_BOT("six_bot", "풀캠 끝날 시간입니다. 정글 대비하십시오."),
+    SIX_CAMP_TOP("six_top", "풀캠 끝날 시간입니다. 탑 쪽 동선입니다.")
 }
 
 data class Champion(
@@ -48,7 +65,8 @@ data class EnemySlot(
     val cosmicSource: CosmicSource = CosmicSource.MANUAL_OFF,
     val hasLucidityBoots: Boolean = false,
     val flashCastElapsedMs: Long? = null,
-    val flashCastGameSec: Int? = null
+    val flashCastGameSec: Int? = null,
+    val flashEventId: Long = 0L
 ) {
     val isFlashOnCooldown: Boolean
         get() = hasFlashSpell && flashCastElapsedMs != null

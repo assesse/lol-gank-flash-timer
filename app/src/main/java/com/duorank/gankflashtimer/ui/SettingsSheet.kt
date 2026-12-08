@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.duorank.gankflashtimer.data.AppSettings
+import com.duorank.gankflashtimer.domain.VoiceTone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,9 +50,13 @@ fun SettingsSheet(
     geminiTestStatus: String?,
     isTestingRiot: Boolean,
     riotTestStatus: String?,
+    isGeneratingVoices: Boolean,
+    voiceGenStatus: String?,
+    onSelectVoiceTone: (VoiceTone) -> Unit,
+    onGenerateGeminiVoices: (String, VoiceTone) -> Unit,
     onTestGemini: (String) -> Unit,
     onTestRiot: (String, String) -> Unit,
-    onTestAlertSound: () -> Unit,
+    onTestAlertSound: (VoiceTone) -> Unit,
     onSave: (geminiKey: String, geminiModel: String, riotKey: String, riotId: String, platform: String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -220,18 +225,87 @@ fun SettingsSheet(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            OutlinedButton(
-                onClick = onTestAlertSound,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-                shape = RoundedCornerShape(12.dp)
+            // Voice Tone Selector (여성 비서 / 남성 관제관)
+            Text(
+                text = "음성 브리핑 톤 (캠프 · 점멸 알림)",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = HextechColors.TextSecondary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                VoiceTone.entries.forEach { tone ->
+                    val selected = settings.voiceTone == tone
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (selected) HextechColors.HextechGold.copy(alpha = 0.22f)
+                                else HextechColors.SurfaceElevated
+                            )
+                            .border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) HextechColors.HextechGold else HextechColors.BorderSubtle,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable { onSelectVoiceTone(tone) }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tone.labelKo,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                            color = if (selected) HextechColors.HextechGold else HextechColors.TextPrimary
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onGenerateGeminiVoices(geminiKey, settings.voiceTone) },
+                    enabled = !isGeneratingVoices && geminiKey.isNotBlank(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = if (isGeneratingVoices) "생성 중..." else "✨ Gemini 음성 생성",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.HextechGold
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { onTestAlertSound(settings.voiceTone) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = "🔊 소리 · 음성 테스트",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.CosmicCyan
+                    )
+                }
+            }
+
+            if (voiceGenStatus != null) {
                 Text(
-                    text = "🔊 알림 소리 · 진동 테스트",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = HextechColors.CosmicCyan
+                    text = voiceGenStatus,
+                    fontSize = 12.sp,
+                    color = if (voiceGenStatus.startsWith("✓")) HextechColors.SafeEmerald else HextechColors.TextSecondary
                 )
             }
 
