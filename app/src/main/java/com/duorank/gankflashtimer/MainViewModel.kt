@@ -260,7 +260,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sightedAgeSec = computedGameSec - current.sightedAtGameSec
                 )
 
-                if (current.screen == AppScreen.IN_GAME && current.isGameClockRunning) {
+                if (current.screen == AppScreen.IN_GAME && current.isGameClockRunning && !tracker.isFirstClearDone) {
                     val jgChamp = updatedEnemies.firstOrNull { it.role == EnemyRole.JG }?.champion
                     val milestones = JungleTrackerEngine.campMilestones(jgChamp)
                     val milestonePairs = listOf(

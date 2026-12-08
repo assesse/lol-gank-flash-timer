@@ -31,6 +31,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -457,5 +458,58 @@ class DomainVerificationTest {
         assertFalse(result.redTeam[0].hasInspirationTree)
         assertFalse(result.redTeam[4].hasFlash)
         assertEquals("", SettingsStore.DEFAULT_RIOT_API_KEY)
+    }
+
+    @Test
+    fun jungleTrackerStopsAfterFirstClearBriefing() {
+        val champs = loadBundledChampions()
+        val leeSin = champs.first { it.id == "LeeSin" }
+        val karthus = champs.first { it.id == "Karthus" }
+
+        // Top-side start remains active during 1st-clear windows
+        val activeFirstClear = JungleTrackerEngine.evaluate(
+            champion = leeSin,
+            ourTeamSide = TeamSide.BLUE,
+            startSide = EnemyStartSide.TOP_SIDE,
+            gameTimeSec = 175
+        )
+        assertFalse(activeFirstClear.isFirstClearDone)
+
+        // Past 1st clear / initial briefing (formerly 2nd clear & Lv6 windows) -> stays SAFE & stops
+        for (sec in listOf(220, 260, 340, 500)) {
+            val doneState = JungleTrackerEngine.evaluate(
+                champion = leeSin,
+                ourTeamSide = TeamSide.BLUE,
+                startSide = EnemyStartSide.TOP_SIDE,
+                gameTimeSec = sec
+            )
+            assertTrue("Expected isFirstClearDone=true at t=$sec", doneState.isFirstClearDone)
+            assertEquals(GankAlertLevel.SAFE, doneState.alertLevel)
+            assertNull(doneState.secondsUntilDanger)
+            assertEquals("첫 동선 브리핑 완료", doneState.statusHeadline)
+            assertTrue(doneState.pathPoints.isEmpty())
+            assertFalse(doneState.botDangerHighlight)
+        }
+
+        // Bot-side start ends right after 1st full clear finish (+10s buffer)
+        val finishSec = JungleDatabase.getProfile(karthus).fullClearFinishSec
+        val beforeBotEnd = JungleTrackerEngine.evaluate(
+            champion = karthus,
+            ourTeamSide = TeamSide.BLUE,
+            startSide = EnemyStartSide.BOT_SIDE,
+            gameTimeSec = finishSec
+        )
+        assertFalse(beforeBotEnd.isFirstClearDone)
+
+        val afterBotEnd = JungleTrackerEngine.evaluate(
+            champion = karthus,
+            ourTeamSide = TeamSide.BLUE,
+            startSide = EnemyStartSide.BOT_SIDE,
+            gameTimeSec = finishSec + 11
+        )
+        assertTrue(afterBotEnd.isFirstClearDone)
+        assertEquals(GankAlertLevel.SAFE, afterBotEnd.alertLevel)
+        assertNull(afterBotEnd.secondsUntilDanger)
+        assertTrue(afterBotEnd.pathPoints.isEmpty())
     }
 }

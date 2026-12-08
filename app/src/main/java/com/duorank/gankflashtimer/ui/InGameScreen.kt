@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,6 +84,15 @@ fun InGameScreen(
 ) {
     val context = LocalContext.current
     var pickerTargetRole by remember { mutableStateOf<EnemyRole?>(null) }
+    var forceExpandJungle by remember { mutableStateOf(false) }
+
+    val tracker = uiState.trackerState
+    LaunchedEffect(tracker.isFirstClearDone) {
+        if (!tracker.isFirstClearDone) {
+            forceExpandJungle = false
+        }
+    }
+    val isJungleCollapsed = tracker.isFirstClearDone && !forceExpandJungle
 
     val pulseTransition = rememberInfiniteTransition(label = "dangerBorder")
     val dangerPulse by pulseTransition.animateFloat(
@@ -92,7 +102,6 @@ fun InGameScreen(
         label = "dangerPulse"
     )
 
-    val tracker = uiState.trackerState
     val panelBorderColor = when (tracker.alertLevel) {
         GankAlertLevel.DANGER -> HextechColors.DangerCrimson.copy(alpha = dangerPulse)
         GankAlertLevel.APPROACHING -> HextechColors.WarningAmber.copy(alpha = 0.85f)
@@ -279,7 +288,77 @@ fun InGameScreen(
                 }
             }
 
-            // 2. Upper Tactical Panel: Side-by-Side Minimap + Bot Gank Radar
+            // 2. Upper Tactical Panel: Auto-collapses after 1st clear briefing so Flash cards expand larger
+            val pillText = uiState.lastVoiceFeedback ?: when {
+                uiState.isAnalyzingVoice -> "🎙 음성 인식 중..."
+                uiState.isVoiceSpeechActive -> "🎙 듣는 중..."
+                else -> null
+            }
+
+            if (isJungleCollapsed) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(HextechColors.SurfaceCard)
+                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val jgChamp = uiState.enemyJungler
+                    ChampionAvatar(
+                        champion = jgChamp,
+                        size = 28.dp,
+                        borderColor = HextechColors.BorderSubtle,
+                        fallbackLabel = "JG"
+                    )
+                    Text(
+                        text = "${jgChamp?.nameKo ?: "정글 미지정"} · 첫 동선 브리핑 완료",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = HextechColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (pillText != null) {
+                        val pillColor = if (uiState.lastVoiceFeedback != null) HextechColors.SafeEmerald else HextechColors.CosmicCyan
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xE60B1726))
+                                .border(1.dp, pillColor, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = pillText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = pillColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(HextechColors.SurfaceElevated)
+                            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
+                            .clickable { forceExpandJungle = true }
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "열기 ▾",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HextechColors.TextPrimary
+                        )
+                    }
+                }
+            } else {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -349,6 +428,24 @@ fun InGameScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                        if (tracker.isFirstClearDone) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(HextechColors.SurfaceElevated)
+                                    .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
+                                    .clickable { forceExpandJungle = false }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "접기 ▴",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HextechColors.TextSecondary
+                                )
+                            }
                         }
                     }
 
@@ -437,11 +534,6 @@ fun InGameScreen(
                 }
             }
 
-            val pillText = uiState.lastVoiceFeedback ?: when {
-                uiState.isAnalyzingVoice -> "🎙 음성 인식 중..."
-                uiState.isVoiceSpeechActive -> "🎙 듣는 중..."
-                else -> null
-            }
             if (pillText != null) {
                 val pillColor = if (uiState.lastVoiceFeedback != null) HextechColors.SafeEmerald else HextechColors.CosmicCyan
                 Box(
@@ -462,6 +554,7 @@ fun InGameScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
             }
             }
 

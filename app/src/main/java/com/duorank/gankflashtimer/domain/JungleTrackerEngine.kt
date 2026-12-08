@@ -23,7 +23,8 @@ data class JungleTrackerState(
     val markerPoint: MapPoint,
     val ghostMarkerPoint: MapPoint?,
     val pathPoints: List<MapPoint>,
-    val botDangerHighlight: Boolean
+    val botDangerHighlight: Boolean,
+    val isFirstClearDone: Boolean = false
 )
 
 object JungleTrackerEngine {
@@ -124,7 +125,7 @@ object JungleTrackerEngine {
                 lv6SpikeWindow = 320..365
             )
 
-        // Build Bot-relevant danger windows based on enemy jungle start side
+        // Build Bot-relevant 1st-clear danger windows based on enemy jungle start side
         val botWindows = buildList<Pair<IntRange, String>> {
             profile.lv2GankWindow?.let { add(it to "2렙 기습 바텀갱") }
             if (startSide != EnemyStartSide.TOP_SIDE) {
@@ -133,9 +134,13 @@ object JungleTrackerEngine {
             if (startSide != EnemyStartSide.BOT_SIDE) {
                 add(profile.firstFullGankWindow to "풀캠 바텀·바위게 갱")
             }
-            add(profile.secondClearBotWindow to "2차 캠프·귀환 바텀갱")
-            add(profile.lv6SpikeWindow to "6렙 궁극기 바텀갱")
         }.sortedBy { it.first.first }
+
+        val firstRouteEndSec = if (startSide == EnemyStartSide.BOT_SIDE) {
+            profile.fullClearFinishSec + 10
+        } else {
+            maxOf(profile.fullClearFinishSec + 10, profile.firstFullGankWindow.last)
+        }
 
         // Check manual 25s sighted override first
         if (sightedZone != SightedZone.NONE && sightedAgeSec in 0..25) {
@@ -164,6 +169,21 @@ object JungleTrackerEngine {
                     botDangerHighlight = true
                 )
             }
+        }
+
+        if (gameTimeSec > firstRouteEndSec) {
+            return JungleTrackerState(
+                alertLevel = GankAlertLevel.SAFE,
+                statusHeadline = "첫 동선 브리핑 완료",
+                phaseDetail = "정글 타이머 종료 · 시야 기반 플레이",
+                activeOrNextWindowLabel = "브리핑 완료",
+                secondsUntilDanger = null,
+                markerPoint = MID_LANE_POINT,
+                ghostMarkerPoint = null,
+                pathPoints = emptyList(),
+                botDangerHighlight = false,
+                isFirstClearDone = true
+            )
         }
 
         // Evaluate active window / approaching / safe
@@ -286,21 +306,14 @@ object JungleTrackerEngine {
             return Triple(mainPos, null, activeCamps + listOf(targetEnd))
         }
 
-        // Post full clear
+        // Post full clear (waiting for first-clear briefing window to finish)
         if (alertLevel == GankAlertLevel.DANGER || alertLevel == GankAlertLevel.APPROACHING) {
             val origin = activeCamps.last()
             return Triple(BOT_RIVER_ENTRY, null, listOf(origin, BOT_RIVER_ENTRY, BOT_CLASH_POINT))
         }
 
-        // 2nd clear cycle (after recall ~3:30..4:15)
-        if (gameTimeSec in 205..profile.secondClearBotWindow.first) {
-            val progress = ((gameTimeSec - 205) / (profile.secondClearBotWindow.first - 205).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-            val pos = interpolatePolyline(topToBot, progress)
-            return Triple(pos, null, topToBot + listOf(BOT_RIVER_ENTRY))
-        }
-
-        val neutralPos = lerp(MID_LANE_POINT, enemyBotStartNode(ourTeamSide), 0.45f)
-        return Triple(neutralPos, null, listOf(neutralPos, BOT_RIVER_ENTRY))
+        val endAnchor = if (startSide == EnemyStartSide.BOT_SIDE) TOP_LANE_POINT else BOT_RIVER_ENTRY
+        return Triple(endAnchor, null, listOf(activeCamps.last(), endAnchor))
     }
 
     private fun interpolatePolyline(points: List<MapPoint>, t: Float): MapPoint {
