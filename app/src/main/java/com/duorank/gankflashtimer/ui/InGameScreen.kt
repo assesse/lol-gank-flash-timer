@@ -40,8 +40,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -101,15 +103,13 @@ fun InGameScreen(
 ) {
     val context = LocalContext.current
     var pickerTargetRole by remember { mutableStateOf<EnemyRole?>(null) }
-    var forceExpandJungle by remember { mutableStateOf(false) }
+    var manualJungleCollapsed by remember { mutableStateOf<Boolean?>(null) }
 
     val tracker = uiState.trackerState
     LaunchedEffect(tracker.isFirstClearDone) {
-        if (!tracker.isFirstClearDone) {
-            forceExpandJungle = false
-        }
+        manualJungleCollapsed = if (tracker.isFirstClearDone) true else null
     }
-    val isJungleCollapsed = tracker.isFirstClearDone && !forceExpandJungle
+    val isJungleCollapsed = manualJungleCollapsed ?: tracker.isFirstClearDone
 
     val pulseTransition = rememberInfiniteTransition(label = "dangerBorder")
     val dangerPulse by pulseTransition.animateFloat(
@@ -138,21 +138,21 @@ fun InGameScreen(
             .fillMaxSize()
             .background(HextechColors.BgObsidian)
             .safeDrawingPadding()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 7.dp, vertical = 4.dp)
     ) {
-        // S26 Ultra (~860dp safe height) gets lush 192dp tactical top panel; smaller screens scale cleanly
-        val tacticalHeight = if (maxHeight >= 760.dp) 176.dp else 154.dp
-        val minimapSize = if (maxHeight >= 760.dp) 158.dp else 140.dp
+        // S26 Ultra (~860dp safe height): compact tactical top panel leaves lush height for Flash & Ult buttons
+        val tacticalHeight = if (maxHeight >= 760.dp) 156.dp else 140.dp
+        val minimapSize = if (maxHeight >= 760.dp) 140.dp else 124.dp
 
         Column(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // 1. Compact HUD Top Bar: Back | Clock (-5s / 02:45 / +5s / 0:55) | OP.GG + Mic + Alert Mode
+            // 1. Compact HUD Top Bar: Back | Clock (-5 / 02:45 / +5 / 0:55) | OP.GG + Mic + Alert Mode
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp),
+                    .height(42.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -180,9 +180,9 @@ fun InGameScreen(
                             color = if (uiState.isGameClockRunning) HextechColors.SafeEmerald.copy(alpha = 0.65f) else HextechColors.BorderSubtle,
                             shape = RoundedCornerShape(11.dp)
                         )
-                        .padding(horizontal = 5.dp, vertical = 3.dp)
+                        .padding(horizontal = 4.dp, vertical = 3.dp)
                 ) {
-                    SmallClockBtn("-5s") { onAdjustGameClock(-5) }
+                    SmallClockBtn("-5") { onAdjustGameClock(-5) }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -192,7 +192,7 @@ fun InGameScreen(
                                 onClick = onToggleGameClock,
                                 onLongClick = onResetGameClock
                             )
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -203,11 +203,11 @@ fun InGameScreen(
                                     else HextechColors.WarningAmber
                                 )
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = FlashCalculator.formatClockMinSec(uiState.gameTimeSec),
                             style = TextStyle(
-                                fontSize = 17.sp,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = HextechColors.TextPrimary,
                                 fontFeatureSettings = "tnum"
@@ -215,7 +215,7 @@ fun InGameScreen(
                         )
                     }
 
-                    SmallClockBtn("+5s") { onAdjustGameClock(5) }
+                    SmallClockBtn("+5") { onAdjustGameClock(5) }
 
                     if (uiState.gameTimeSec < 75) {
                         Box(
@@ -224,7 +224,7 @@ fun InGameScreen(
                                 .background(HextechColors.HextechGold.copy(alpha = 0.2f))
                                 .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
                                 .clickable { onSyncClock55() }
-                                .padding(horizontal = 5.dp, vertical = 3.dp)
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = "0:55",
@@ -246,11 +246,11 @@ fun InGameScreen(
                                 .background(HextechColors.SurfaceElevated)
                                 .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.55f), RoundedCornerShape(9.dp))
                                 .clickable { openOpggLivePage(context, lookupId) }
-                                .padding(horizontal = 6.dp),
+                                .padding(horizontal = 7.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "전적↗",
+                                text = "전적",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = HextechColors.CosmicCyan
@@ -313,29 +313,42 @@ fun InGameScreen(
             }
 
             if (isJungleCollapsed) {
+                val collapsedHeadlineColor = if (tracker.isFirstClearDone) {
+                    HextechColors.TextSecondary
+                } else {
+                    when (tracker.alertLevel) {
+                        GankAlertLevel.DANGER -> HextechColors.DangerCrimson
+                        GankAlertLevel.APPROACHING -> HextechColors.WarningAmber
+                        GankAlertLevel.SAFE -> HextechColors.TextSecondary
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(HextechColors.SurfaceCard)
-                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 10.dp),
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (!tracker.isFirstClearDone) panelBgColor else HextechColors.SurfaceCard)
+                        .border(1.dp, if (!tracker.isFirstClearDone) panelBorderColor else HextechColors.BorderSubtle, RoundedCornerShape(11.dp))
+                        .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val jgChamp = uiState.enemyJungler
                     ChampionAvatar(
                         champion = jgChamp,
-                        size = 28.dp,
+                        size = 26.dp,
                         borderColor = HextechColors.BorderSubtle,
                         fallbackLabel = "JG"
                     )
                     Text(
-                        text = "${jgChamp?.nameKo ?: "정글 미지정"} · 첫 동선 브리핑 완료",
+                        text = if (tracker.isFirstClearDone) {
+                            "${jgChamp?.nameKo ?: "정글 미지정"} · 첫 동선 브리핑 완료"
+                        } else {
+                            "${jgChamp?.nameKo ?: "정글"} · ${tracker.statusHeadline}"
+                        },
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = HextechColors.TextSecondary,
+                        fontWeight = FontWeight.Bold,
+                        color = collapsedHeadlineColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -368,11 +381,11 @@ fun InGameScreen(
                             .clip(RoundedCornerShape(8.dp))
                             .background(HextechColors.SurfaceElevated)
                             .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
-                            .clickable { forceExpandJungle = true }
-                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                            .clickable { manualJungleCollapsed = false }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            text = "열기 ▾",
+                            text = "동선 ▾",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = HextechColors.TextPrimary
@@ -450,23 +463,21 @@ fun InGameScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (tracker.isFirstClearDone) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(HextechColors.SurfaceElevated)
-                                    .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
-                                    .clickable { forceExpandJungle = false }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "접기 ▴",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = HextechColors.TextSecondary
-                                )
-                            }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(HextechColors.SurfaceElevated)
+                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
+                                .clickable { manualJungleCollapsed = true }
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "접기 ▴",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = HextechColors.TextSecondary
+                            )
                         }
                     }
 
@@ -603,7 +614,7 @@ fun InGameScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 uiState.enemies.forEach { slot ->
                     EnemyFlashCard(
@@ -654,7 +665,7 @@ private fun SmallClockBtn(label: String, onClick: () -> Unit) {
             .clip(RoundedCornerShape(7.dp))
             .background(HextechColors.SurfaceDark)
             .clickable { onClick() }
-            .padding(horizontal = 7.dp, vertical = 5.dp),
+            .padding(horizontal = 7.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -681,6 +692,7 @@ private fun ObjectiveTimerBar(
     onAdjustBaronLate: () -> Unit,
     onCancelBaron: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     val dragonRem = ObjectiveTracker.remainingDragonSec(objectives, nowElapsedMs)
     val dragonReturnSec = ObjectiveTracker.returnDragonGameSec(objectives)
     val dragonInitRem = if (!objectives.isDragonOnRespawn &&
@@ -734,43 +746,66 @@ private fun ObjectiveTimerBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .height(48.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Left: Dragon / Elder
+        // Left: Dragon / Elder (Full-height touch zones)
         Row(
             modifier = Modifier
-                .weight(1.18f)
+                .weight(1.25f)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(10.dp))
                 .background(dragonBgColor)
-                .border(1.dp, dragonBorderColor, RoundedCornerShape(10.dp))
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .border(1.dp, dragonBorderColor, RoundedCornerShape(10.dp)),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             if (dragonRem != null) {
-                Column(verticalArrangement = Arrangement.Center) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAdjustDragonLate()
+                        }
+                        .padding(horizontal = 8.dp),
+                    verticalArrangement = Arrangement.Center
+                ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (objectives.isElderPhase) "장로" else "용",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (objectives.isElderPhase) Color(0xFFD8B4FE) else HextechColors.HextechGold
+                            )
+                            Text(
+                                text = FlashCalculator.formatMinSec(dragonRem),
+                                style = TextStyle(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (dragonUrgent) Color(0xFFFCA5A5) else HextechColors.TextPrimary,
+                                    fontFeatureSettings = "tnum"
+                                )
+                            )
+                        }
                         Text(
-                            text = if (objectives.isElderPhase) "장로" else "용",
-                            fontSize = 10.sp,
+                            text = "-10s",
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (objectives.isElderPhase) Color(0xFFD8B4FE) else HextechColors.HextechGold
-                        )
-                        Text(
-                            text = FlashCalculator.formatMinSec(dragonRem),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Black,
-                            color = if (dragonUrgent) Color(0xFFFCA5A5) else HextechColors.TextPrimary
+                            color = HextechColors.TextSecondary
                         )
                     }
                     val subText = buildString {
                         dragonReturnSec?.let { append("@${FlashCalculator.formatMinSec(it)} · ") }
-                        append("${objectives.allyDragonCount}:${objectives.enemyDragonCount}")
+                        append("아${objectives.allyDragonCount}:적${objectives.enemyDragonCount}")
                     }
                     Text(
                         text = subText,
@@ -779,122 +814,165 @@ private fun ObjectiveTimerBar(
                         maxLines = 1
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 30.dp, height = 28.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(HextechColors.SurfaceElevated)
-                            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(7.dp))
-                            .clickable { onAdjustDragonLate() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("-10", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(Color(0xFF2B181C))
-                            .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
-                            .clickable { onCancelDragon() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("✕", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
-                    }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(dragonBorderColor.copy(alpha = 0.45f))
+                )
+                Box(
+                    modifier = Modifier
+                        .width(40.dp)
+                        .fillMaxHeight()
+                        .background(Color(0xCC2B141A))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onCancelDragon()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("✕", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFCA5A5))
                 }
             } else {
-                Column(verticalArrangement = Arrangement.Center) {
-                    Text(
-                        text = if (objectives.isElderPhase) "장로" else "드래곤",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (objectives.isElderPhase) Color(0xFFD8B4FE) else HextechColors.HextechGold
-                    )
-                    val readyLabel = when {
-                        dragonInitRem != null -> "-${FlashCalculator.formatMinSec(dragonInitRem)}"
-                        isGameClockRunning || gameTimeSec >= ObjectiveTracker.DRAGON_FIRST_SPAWN_SEC -> "출현"
-                        else -> "5:00"
-                    }
-                    Text(
-                        text = readyLabel,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (dragonWardSoon || dragonUrgent) HextechColors.WarningAmber else HextechColors.TextMuted
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(Color(0xFF112936))
-                            .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.65f), RoundedCornerShape(7.dp))
-                            .combinedClickable(
-                                onClick = { onRecordDragon(ObjectiveTeam.ALLY) },
-                                onLongClick = { onCycleDragonCount(ObjectiveTeam.ALLY) }
-                            )
-                            .padding(horizontal = 7.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(end = 2.dp)
                     ) {
                         Text(
-                            text = "아${objectives.allyDragonCount}",
-                            fontSize = 11.sp,
+                            text = if (objectives.isElderPhase) "장로" else "드래곤",
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF7DD3FC)
+                            color = if (objectives.isElderPhase) Color(0xFFD8B4FE) else HextechColors.HextechGold
+                        )
+                        val readyLabel = when {
+                            dragonInitRem != null -> "-${FlashCalculator.formatMinSec(dragonInitRem)}"
+                            isGameClockRunning || gameTimeSec >= ObjectiveTracker.DRAGON_FIRST_SPAWN_SEC -> "출현"
+                            else -> "5:00"
+                        }
+                        Text(
+                            text = readyLabel,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (dragonWardSoon || dragonUrgent) HextechColors.WarningAmber else HextechColors.TextMuted
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(Color(0xFF2D161E))
-                            .border(1.dp, HextechColors.DangerCrimson.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF112936))
+                            .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
                             .combinedClickable(
-                                onClick = { onRecordDragon(ObjectiveTeam.ENEMY) },
-                                onLongClick = { onCycleDragonCount(ObjectiveTeam.ENEMY) }
-                            )
-                            .padding(horizontal = 7.dp, vertical = 5.dp),
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRecordDragon(ObjectiveTeam.ALLY)
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onCycleDragonCount(ObjectiveTeam.ALLY)
+                                }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "적${objectives.enemyDragonCount}",
+                            text = "우리 ${objectives.allyDragonCount}",
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFFCA5A5)
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF7DD3FC),
+                            maxLines = 1
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF2D161E))
+                            .border(1.dp, HextechColors.DangerCrimson.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRecordDragon(ObjectiveTeam.ENEMY)
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onCycleDragonCount(ObjectiveTeam.ENEMY)
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "상대 ${objectives.enemyDragonCount}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFFFCA5A5),
+                            maxLines = 1
                         )
                     }
                 }
             }
         }
 
-        // Right: Baron Nashor
+        // Right: Baron Nashor (Whole card clickable when ready, split when active)
         Row(
             modifier = Modifier
-                .weight(1f)
+                .weight(0.95f)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(10.dp))
                 .background(baronBgColor)
-                .border(1.dp, baronBorderColor, RoundedCornerShape(10.dp))
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .border(1.dp, baronBorderColor, RoundedCornerShape(10.dp)),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             if (baronRem != null) {
-                Column(verticalArrangement = Arrangement.Center) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAdjustBaronLate()
+                        }
+                        .padding(horizontal = 8.dp),
+                    verticalArrangement = Arrangement.Center
+                ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "바론",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFC084FC)
+                            )
+                            Text(
+                                text = FlashCalculator.formatMinSec(baronRem),
+                                style = TextStyle(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (baronUrgent) Color(0xFFFCA5A5) else HextechColors.TextPrimary,
+                                    fontFeatureSettings = "tnum"
+                                )
+                            )
+                        }
                         Text(
-                            text = "바론",
-                            fontSize = 10.sp,
+                            text = "-10s",
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFC084FC)
-                        )
-                        Text(
-                            text = FlashCalculator.formatMinSec(baronRem),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Black,
-                            color = if (baronUrgent) Color(0xFFFCA5A5) else HextechColors.TextPrimary
+                            color = HextechColors.TextSecondary
                         )
                     }
                     Text(
@@ -904,65 +982,71 @@ private fun ObjectiveTimerBar(
                         maxLines = 1
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 30.dp, height = 28.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(HextechColors.SurfaceElevated)
-                            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(7.dp))
-                            .clickable { onAdjustBaronLate() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("-10", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(Color(0xFF2B181C))
-                            .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
-                            .clickable { onCancelBaron() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("✕", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
-                    }
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.Center) {
-                    Text(
-                        text = "바론",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFC084FC)
-                    )
-                    val baronReady = when {
-                        baronInitRem != null -> "-${FlashCalculator.formatMinSec(baronInitRem)}"
-                        isGameClockRunning || gameTimeSec >= ObjectiveTracker.BARON_FIRST_SPAWN_SEC -> "출현"
-                        else -> "20:00"
-                    }
-                    Text(
-                        text = baronReady,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (baronWardSoon || baronUrgent) HextechColors.WarningAmber else HextechColors.TextMuted
-                    )
-                }
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(Color(0xFF26173B))
-                        .border(1.dp, Color(0xFF9333EA), RoundedCornerShape(7.dp))
-                        .clickable { onRecordBaron() }
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(baronBorderColor.copy(alpha = 0.45f))
+                )
+                Box(
+                    modifier = Modifier
+                        .width(40.dp)
+                        .fillMaxHeight()
+                        .background(Color(0xCC2B141A))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onCancelBaron()
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "처치",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFE9D5FF)
-                    )
+                    Text("✕", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFCA5A5))
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onRecordBaron()
+                        }
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.Center) {
+                        Text(
+                            text = "바론",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFC084FC)
+                        )
+                        val baronReady = when {
+                            baronInitRem != null -> "-${FlashCalculator.formatMinSec(baronInitRem)}"
+                            isGameClockRunning || gameTimeSec >= ObjectiveTracker.BARON_FIRST_SPAWN_SEC -> "출현"
+                            else -> "20:00"
+                        }
+                        Text(
+                            text = baronReady,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (baronWardSoon || baronUrgent) HextechColors.WarningAmber else HextechColors.TextMuted
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF26173B))
+                            .border(1.dp, Color(0xFF9333EA), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "처치",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFFE9D5FF)
+                        )
+                    }
                 }
             }
         }
@@ -987,6 +1071,7 @@ private fun EnemyFlashCard(
     onToggleCosmic: () -> Unit,
     onToggleLucidity: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     val totalCdSec = FlashCalculator.effectiveFlashCooldownSec(slot.hasCosmicInsight, slot.hasLucidityBoots)
     val remainingSec = FlashCalculator.remainingFlashSec(
         castElapsedMs = slot.flashCastElapsedMs,
@@ -1036,67 +1121,65 @@ private fun EnemyFlashCard(
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(13.dp))
             .background(HextechColors.SurfaceCard)
-            .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+            .border(1.dp, cardBorder, RoundedCornerShape(13.dp))
+            .padding(horizontal = 5.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         // Left: Role + Champion Avatar (tap to pick/swap)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
+                .width(44.dp)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(9.dp))
                 .clickable { onTapAvatar() }
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.width(48.dp)
-            ) {
-                Box(contentAlignment = Alignment.TopStart) {
-                    ChampionAvatar(
-                        champion = slot.champion,
-                        size = 42.dp,
-                        borderColor = if (slot.role == EnemyRole.JG) HextechColors.HextechGold else HextechColors.BorderSubtle,
-                        fallbackLabel = slot.role.label
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Color(0xDD080D14))
-                            .border(0.75.dp, HextechColors.BorderSubtle, RoundedCornerShape(5.dp))
-                            .padding(horizontal = 3.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = slot.role.label,
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (slot.role == EnemyRole.BOT || slot.role == EnemyRole.SUP) {
-                                HextechColors.HextechGold
-                            } else {
-                                HextechColors.TextPrimary
-                            }
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = slot.champion?.nameKo ?: slot.role.label,
-                    fontSize = 9.sp,
-                    color = HextechColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            Box(contentAlignment = Alignment.TopStart) {
+                ChampionAvatar(
+                    champion = slot.champion,
+                    size = 38.dp,
+                    borderColor = if (slot.role == EnemyRole.JG) HextechColors.HextechGold else HextechColors.BorderSubtle,
+                    fallbackLabel = slot.role.label
                 )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color(0xDD080D14))
+                        .border(0.75.dp, HextechColors.BorderSubtle, RoundedCornerShape(5.dp))
+                        .padding(horizontal = 3.dp, vertical = 0.5.dp)
+                ) {
+                    Text(
+                        text = slot.role.label,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (slot.role == EnemyRole.BOT || slot.role == EnemyRole.SUP) {
+                            HextechColors.HextechGold
+                        } else {
+                            HextechColors.TextPrimary
+                        }
+                    )
+                }
             }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = slot.champion?.nameKo ?: slot.role.label,
+                fontSize = 9.sp,
+                color = HextechColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
-        // Center-Left: 1-Tap Flash Timer Box
+        // Center-Left: Spacious 2-Zone Flash Timer Tile
         Box(
             modifier = Modifier
-                .weight(1.04f)
+                .weight(1f)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(11.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(
                     when {
                         !slot.hasFlashSpell -> HextechColors.SurfaceDark
@@ -1111,9 +1194,16 @@ private fun EnemyFlashCard(
                         isCountingDown -> if (remainingSec <= 30) HextechColors.WarningAmber else HextechColors.BorderSubtle
                         else -> HextechColors.FlashGold.copy(alpha = 0.65f)
                     },
-                    shape = RoundedCornerShape(11.dp)
+                    shape = RoundedCornerShape(10.dp)
                 )
-                .clickable { onTapFlash() }
+                .then(
+                    if (!slot.hasFlashSpell || !isCountingDown) {
+                        Modifier.clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTapFlash()
+                        }
+                    } else Modifier
+                )
         ) {
             if (!slot.hasFlashSpell) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1125,40 +1215,51 @@ private fun EnemyFlashCard(
                     )
                 }
             } else if (!isCountingDown) {
-                // Flash is UP ("ON")
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_spell_flash),
-                            contentDescription = "Flash",
-                            modifier = Modifier
-                                .size(25.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .border(1.dp, HextechColors.FlashGold, RoundedCornerShape(6.dp))
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_spell_flash),
+                                contentDescription = "Flash",
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .border(1.dp, HextechColors.FlashGold, RoundedCornerShape(5.dp))
+                            )
+                            Text(
+                                text = "점멸",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = HextechColors.TextSecondary
+                            )
+                        }
                         Text(
-                            text = "ON",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = HextechColors.FlashGold
+                            text = FlashCalculator.formatMinSec(totalCdSec),
+                            style = TextStyle(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (totalCdSec < 300) HextechColors.CosmicCyan else HextechColors.TextSecondary,
+                                fontFeatureSettings = "tnum"
+                            )
                         )
                     }
-
                     Text(
-                        text = FlashCalculator.formatMinSec(totalCdSec),
-                        style = TextStyle(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = HextechColors.TextSecondary,
-                            fontFeatureSettings = "tnum"
-                        )
+                        text = "ON",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = HextechColors.FlashGold
                     )
                 }
             } else {
@@ -1172,18 +1273,23 @@ private fun EnemyFlashCard(
                         )
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(verticalArrangement = Arrangement.Center) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onTapMinus10()
+                            }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
                             text = FlashCalculator.formatMinSec(remainingSec),
                             style = TextStyle(
-                                fontSize = 18.sp,
+                                fontSize = 19.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (remainingSec <= 30) HextechColors.WarningAmber else HextechColors.TextPrimary,
                                 fontFeatureSettings = "tnum"
@@ -1193,9 +1299,9 @@ private fun EnemyFlashCard(
                         )
                         if (returnGameSec != null && (gameTimeSec > 0 || (slot.flashCastGameSec ?: 0) > 0)) {
                             Text(
-                                text = "@ ${FlashCalculator.formatClockMinSec(returnGameSec)}",
+                                text = "@${FlashCalculator.formatClockMinSec(returnGameSec)}",
                                 style = TextStyle(
-                                    fontSize = 9.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = HextechColors.CosmicCyan,
                                     fontFeatureSettings = "tnum"
@@ -1207,40 +1313,50 @@ private fun EnemyFlashCard(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(30.dp)
+                            .padding(horizontal = 3.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0x88000000))
-                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(6.dp))
-                                .clickable { onTapMinus10() }
-                                .padding(horizontal = 5.dp, vertical = 6.dp),
+                                .weight(1.15f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color(0xB30F1724))
+                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(7.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onTapMinus10()
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "-10",
-                                fontSize = 9.sp,
+                                text = "-10초",
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = HextechColors.TextPrimary
                             )
                         }
-
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0x88000000))
-                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(6.dp))
-                                .clickable { onTapCancel() }
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                                .weight(0.85f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color(0xCC2B141A))
+                                .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onTapCancel()
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "✕",
-                                fontSize = 10.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = HextechColors.TextSecondary
+                                color = Color(0xFFFCA5A5)
                             )
                         }
                     }
@@ -1248,13 +1364,13 @@ private fun EnemyFlashCard(
             }
         }
 
-        // Center-Right: 1-Tap Ultimate (R) Timer Box (Long press cycles R1/R2/R3/Auto)
+        // Center-Right: Spacious 2-Zone Ultimate (R) Timer Tile (Direct-tap R1/R2/R3 badge)
         val isFormUlt = slot.champion?.isFormOrShortUlt == true
         Box(
             modifier = Modifier
-                .weight(1.0f)
+                .weight(1f)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(11.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(
                     when {
                         isUltCountingDown -> Color(0xFF131126)
@@ -1269,38 +1385,85 @@ private fun EnemyFlashCard(
                         isFormUlt -> HextechColors.BorderSubtle
                         else -> HextechColors.UltViolet.copy(alpha = 0.60f)
                     },
-                    shape = RoundedCornerShape(11.dp)
+                    shape = RoundedCornerShape(10.dp)
                 )
-                .combinedClickable(
-                    onClick = onTapUlt,
-                    onLongClick = onLongPressUlt
+                .then(
+                    if (!isUltCountingDown) {
+                        Modifier.combinedClickable(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onTapUlt()
+                            },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongPressUlt()
+                            }
+                        )
+                    } else Modifier
                 )
         ) {
             if (!isUltCountingDown) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        UltSpellIcon(ultIconUrl = slot.champion?.ultIconUrl, isFormUlt = isFormUlt)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isFormUlt) "변신" else "ON",
-                            fontSize = if (isFormUlt) 12.sp else 15.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isFormUlt) HextechColors.TextMuted else HextechColors.UltViolet
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            UltSpellIcon(ultIconUrl = slot.champion?.ultIconUrl, isFormUlt = isFormUlt)
+                            Text(
+                                text = "궁",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = HextechColors.TextSecondary
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (slot.ultRankOverride != null) HextechColors.HextechGold.copy(alpha = 0.22f)
+                                    else HextechColors.SurfaceElevated
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (slot.ultRankOverride != null) HextechColors.HextechGold else HextechColors.BorderSubtle,
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onLongPressUlt()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (slot.ultRankOverride != null) "R$ultRank*" else "R$ultRank",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (slot.ultRankOverride != null) HextechColors.HextechGold else HextechColors.TextSecondary
+                            )
+                        }
                     }
 
-                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Center) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
-                            text = if (slot.ultRankOverride != null) "R$ultRank*" else "R$ultRank",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (slot.ultRankOverride != null) HextechColors.HextechGold else HextechColors.TextMuted
+                            text = if (isFormUlt) "변신" else "ON",
+                            fontSize = if (isFormUlt) 12.sp else 17.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isFormUlt) HextechColors.TextMuted else HextechColors.UltViolet
                         )
                         Text(
                             text = FlashCalculator.formatMinSec(totalUltCdSec),
@@ -1324,18 +1487,23 @@ private fun EnemyFlashCard(
                         )
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(verticalArrangement = Arrangement.Center) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onTapUltMinus10()
+                            }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
                             text = FlashCalculator.formatMinSec(remainingUltSec),
                             style = TextStyle(
-                                fontSize = 18.sp,
+                                fontSize = 19.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (remainingUltSec <= 15) HextechColors.WarningAmber else HextechColors.UltViolet,
                                 fontFeatureSettings = "tnum"
@@ -1345,9 +1513,9 @@ private fun EnemyFlashCard(
                         )
                         if (returnUltGameSec != null && (gameTimeSec > 0 || (slot.ultCastGameSec ?: 0) > 0)) {
                             Text(
-                                text = "@ ${FlashCalculator.formatClockMinSec(returnUltGameSec)}",
+                                text = "@${FlashCalculator.formatClockMinSec(returnUltGameSec)}",
                                 style = TextStyle(
-                                    fontSize = 9.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = HextechColors.CosmicCyan,
                                     fontFeatureSettings = "tnum"
@@ -1359,40 +1527,50 @@ private fun EnemyFlashCard(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(30.dp)
+                            .padding(horizontal = 3.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0x88000000))
-                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(6.dp))
-                                .clickable { onTapUltMinus10() }
-                                .padding(horizontal = 5.dp, vertical = 6.dp),
+                                .weight(1.15f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color(0xB30F1724))
+                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(7.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onTapUltMinus10()
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "-10",
-                                fontSize = 9.sp,
+                                text = "-10초",
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = HextechColors.TextPrimary
                             )
                         }
-
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0x88000000))
-                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(6.dp))
-                                .clickable { onTapUltCancel() }
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                                .weight(0.85f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color(0xCC2B141A))
+                                .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onTapUltCancel()
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "✕",
-                                fontSize = 10.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = HextechColors.TextSecondary
+                                color = Color(0xFFFCA5A5)
                             )
                         }
                     }
@@ -1400,15 +1578,18 @@ private fun EnemyFlashCard(
             }
         }
 
-        // Right: Stacked Cosmic Insight (우통 +18) & Lucidity Boots (쿨감신 +10) Toggles
+        // Right: Full-Height Labeled Cosmic Insight (우통) & Lucidity Boots (쿨신) Pill Toggles
         Column(
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier
+                .width(44.dp)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            HasteIconToggle(
+            HastePillToggle(
                 drawableRes = R.drawable.ic_rune_cosmic,
                 active = slot.hasCosmicInsight,
                 activeRing = HextechColors.CosmicCyan,
+                activeBg = Color(0xFF102837),
                 badge = when {
                     slot.cosmicSource == CosmicSource.RIOT_CONFIRMED && slot.hasCosmicInsight -> "✓"
                     slot.cosmicSource == CosmicSource.INSPIRATION_CANDIDATE && !slot.hasCosmicInsight -> "?"
@@ -1416,16 +1597,29 @@ private fun EnemyFlashCard(
                 },
                 badgeColor = if (slot.cosmicSource == CosmicSource.RIOT_CONFIRMED) HextechColors.SafeEmerald else HextechColors.CosmicCyan,
                 label = "우통",
-                onClick = onToggleCosmic
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleCosmic()
+                }
             )
-            HasteIconToggle(
+            HastePillToggle(
                 drawableRes = R.drawable.ic_item_lucidity,
                 active = slot.hasLucidityBoots,
                 activeRing = HextechColors.LucidityBlue,
-                badge = if (slot.hasUltimateHunter) "궁사" else null,
+                activeBg = Color(0xFF12233D),
+                badge = if (slot.hasUltimateHunter) "궁" else null,
                 badgeColor = HextechColors.UltViolet,
-                label = "쿨감신",
-                onClick = onToggleLucidity
+                label = "쿨신",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleLucidity()
+                }
             )
         }
     }
@@ -1439,10 +1633,10 @@ private fun UltSpellIcon(
     val borderColor = if (isFormUlt) HextechColors.BorderSubtle else HextechColors.UltViolet
     Box(
         modifier = Modifier
-            .size(25.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .size(22.dp)
+            .clip(RoundedCornerShape(5.dp))
             .background(HextechColors.UltVioletDeep.copy(alpha = if (isFormUlt) 0.18f else 0.35f))
-            .border(1.dp, borderColor, RoundedCornerShape(6.dp)),
+            .border(1.dp, borderColor, RoundedCornerShape(5.dp)),
         contentAlignment = Alignment.Center
     ) {
         if (!ultIconUrl.isNullOrBlank()) {
@@ -1457,7 +1651,7 @@ private fun UltSpellIcon(
                 error = {
                     Text(
                         text = "R",
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = borderColor
                     )
@@ -1465,7 +1659,7 @@ private fun UltSpellIcon(
                 loading = {
                     Text(
                         text = "R",
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = borderColor
                     )
@@ -1474,7 +1668,7 @@ private fun UltSpellIcon(
         } else {
             Text(
                 text = "R",
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = borderColor
             )
@@ -1483,40 +1677,58 @@ private fun UltSpellIcon(
 }
 
 @Composable
-private fun HasteIconToggle(
+private fun HastePillToggle(
     drawableRes: Int,
     active: Boolean,
     activeRing: Color,
+    activeBg: Color,
     badge: String?,
     badgeColor: Color,
     label: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(8.dp))
-            .clickable { onClick() }
+            .background(if (active) activeBg else HextechColors.SurfaceDark)
+            .border(
+                width = if (active) 1.5.dp else 1.dp,
+                color = if (active) activeRing else HextechColors.BorderSubtle,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
     ) {
-        Image(
-            painter = painterResource(drawableRes),
-            contentDescription = label,
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .alpha(if (active) 1f else 0.30f)
-                .border(
-                    width = if (active) 1.5.dp else 1.dp,
-                    color = if (active) activeRing else HextechColors.BorderSubtle,
-                    shape = RoundedCornerShape(8.dp)
-                )
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.padding(horizontal = 3.dp)
+        ) {
+            Image(
+                painter = painterResource(drawableRes),
+                contentDescription = label,
+                modifier = Modifier
+                    .size(15.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .alpha(if (active) 1f else 0.38f)
+            )
+            Text(
+                text = label,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (active) HextechColors.TextPrimary else HextechColors.TextMuted,
+                maxLines = 1
+            )
+        }
         if (badge != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
+                    .padding(1.dp)
                     .clip(CircleShape)
                     .background(badgeColor)
-                    .padding(horizontal = 3.dp, vertical = 0.5.dp),
+                    .padding(horizontal = 3.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(

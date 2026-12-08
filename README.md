@@ -2,13 +2,13 @@
 
 리그 오브 레전드 듀오 랭크(원딜·서폿 바텀 듀오 등)를 위한 **다이아 티어 기준 바텀 갱 타이밍 레이더 · 적군 5인 점멸/궁극기 · 용/장로/바론 오브젝트 타이머** Android 애플리케이션입니다.
 
-> 📲 **스마트폰에서 바로 다운로드하기**: [최신 릴리스 (v1.0.9)](https://github.com/assesse/lol-gank-flash-timer/releases/latest) · [lol-gank-flash-timer.apk 직접 다운로드](https://github.com/assesse/lol-gank-flash-timer/releases/download/v1.0.9/lol-gank-flash-timer.apk)
+> 📲 **스마트폰에서 바로 다운로드하기**: [최신 릴리스 (v1.1.0)](https://github.com/assesse/lol-gank-flash-timer/releases/latest) · [lol-gank-flash-timer.apk 직접 다운로드](https://github.com/assesse/lol-gank-flash-timer/releases/download/v1.1.0/lol-gank-flash-timer.apk)
 
 ---
 
 ## 주요 기능
 
-- **Galaxy S26 Ultra (19.5:9 AMOLED) 무스크롤 단일 HUD**: 상단 펀치홀·하단 제스처 바 안전 영역을 준수하며, 게임 시계나 타이머 동작 중에는 화면이 절대 꺼지지 않습니다(`FLAG_KEEP_SCREEN_ON`).
+- **Galaxy S26 Ultra (19.5:9 AMOLED) 무스크롤 단일 HUD & 엄지 최적화 터치 UI**: 상단 펀치홀·하단 제스처 바 안전 영역을 준수하며, 정글 동선 패널 상시 접기(`접기 ▴` / `동선 ▾`), 쿨타임 중 상하 분할 대형 `-10초` / `✕` 액션 스트립, 원탭 `R1/R2/R3` 등급 전환, 라벨 포함 2분할 `우통` / `쿨신` 토글, 햅틱 피드백을 지원하며 게임 중 화면이 꺼지지 않습니다(`FLAG_KEEP_SCREEN_ON`).
 - **2026 시즌(0:55 캠프 생성 / 2:55 바위게) 다이아 티어 정글 갱킹 레이더**: 바위게용 2강타 세이브(1강타 풀캠 2:33~2:56) 실전 다이아 속도를 기준으로 리 신·카서스 등 주류 정글뿐만 아니라 자헨(`Zaahen`), 모데카이저(`Mordekaiser`), 유나라, 로크 등 비주류 픽까지 173명 전체 데이터를 내장하고 초성 검색을 지원합니다.
 - **드래곤 · 장로 · 바론 오브젝트 타이머 & 1분 30초 와드 / 30초 알림**:
   - 드래곤(`5:00` 첫 생성/리스폰, 아군·적군 스택 기록, 4용 달성 시 자동 장로 `6:00` 전환) 및 바론(`20:00` 첫 생성, `6:00` 리스폰) 원탭 카운트다운, `-10` 보정, `✕` 취소 지원
