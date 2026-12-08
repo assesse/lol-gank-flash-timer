@@ -38,12 +38,18 @@ enum class VoiceTone(
     MALE("남성 관제관", "Orus", "male")
 }
 
-enum class VoiceLine(val key: String, val textKo: String) {
+enum class VoiceLine(val key: String, val textKo: String, val isCampLine: Boolean = true) {
     TOP_QUADRANT_DONE("top", "윗캠프 정리 끝났습니다. 아래쪽 동선 주의하세요."),
     BOT_QUADRANT_DONE("bot", "아랫캠프 정리 끝났습니다. 위쪽 동선 이동 중입니다."),
     FIVE_CAMP("five", "5캠 끝났습니다. 시야 작업 준비하세요."),
     SIX_CAMP_BOT("six_bot", "풀캠 끝날 시간입니다. 정글 대비하십시오."),
-    SIX_CAMP_TOP("six_top", "풀캠 끝날 시간입니다. 탑 쪽 동선입니다.")
+    SIX_CAMP_TOP("six_top", "풀캠 끝날 시간입니다. 탑 쪽 동선입니다."),
+    DRAGON_90("dragon_90", "용 1분 30초 전입니다. 시야 작업 준비하세요.", isCampLine = false),
+    DRAGON_30("dragon_30", "용 30초 전입니다.", isCampLine = false),
+    ELDER_90("elder_90", "장로 1분 30초 전입니다. 시야 작업 준비하세요.", isCampLine = false),
+    ELDER_30("elder_30", "장로 30초 전입니다.", isCampLine = false),
+    BARON_90("baron_90", "바론 1분 30초 전입니다. 시야 작업 준비하세요.", isCampLine = false),
+    BARON_30("baron_30", "바론 30초 전입니다.", isCampLine = false)
 }
 
 data class Champion(

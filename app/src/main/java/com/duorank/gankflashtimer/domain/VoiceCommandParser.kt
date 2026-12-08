@@ -3,18 +3,25 @@ package com.duorank.gankflashtimer.domain
 import kotlin.math.max
 import kotlin.math.min
 
-enum class VoiceAction(val labelKo: String) {
+enum class VoiceAction(val labelKo: String, val isObjective: Boolean = false) {
     FLASH_DOWN("점멸 시작"),
     FLASH_UP("점멸 취소"),
     ULT_DOWN("궁극기 시작"),
     ULT_UP("궁극기 취소"),
-    LUCIDITY_ON("쿨감신 ON")
+    LUCIDITY_ON("쿨감신 ON"),
+    OBJ_DRAGON_ALLY("우리 용 획득", isObjective = true),
+    OBJ_DRAGON_ENEMY("상대 용 획득", isObjective = true),
+    OBJ_DRAGON_CANCEL("용 타이머 취소", isObjective = true),
+    OBJ_BARON_ALLY("우리 바론 획득", isObjective = true),
+    OBJ_BARON_ENEMY("상대 바론 획득", isObjective = true),
+    OBJ_BARON_CANCEL("바론 타이머 취소", isObjective = true)
 }
 
 data class ParsedVoiceCommand(
     val role: EnemyRole,
     val action: VoiceAction,
-    val matchedLabel: String
+    val matchedLabel: String,
+    val objectiveCount: Int? = null
 )
 
 object VoiceCommandParser {
@@ -147,15 +154,143 @@ object VoiceCommandParser {
         return emptyList()
     }
 
+    private val SPECULATIVE_OR_NONKILL_PATTERNS = listOf(
+        "같은데", "거같", "것같", "같아", "같애", "같네", "같다", "같음", "같지",
+        "일수도", "을수도", "수도있", "아닐까", "인가", "일까", "인지", "글쎄",
+        "아마", "혹시", "추측", "예상", "모르겠", "확실",
+        "먹었나", "먹었냐", "먹었니", "잡았나", "잡았냐", "잡았니",
+        "뺏겼나", "뺏겼냐", "있나", "있냐", "몇용", "언제", "남았", "어디",
+        "먹어야", "잡아야", "막아야", "치자", "칠까", "치네", "치는중", "치고있",
+        "먹자", "먹을까", "먹으러", "먹는중", "먹고있",
+        "잡자", "잡을까", "잡으러", "잡는중", "잡고있",
+        "준비", "트라이", "주자", "버리", "포기", "뺏길", "스틸당할",
+        "이라", "라면", "이면", "가자", "와드", "시야"
+    )
+
+    private val OBJECTIVE_KILL_VERBS = listOf(
+        "먹었", "먹음", "먹네", "먹어", "잡았", "잡음", "잡네", "처치",
+        "땄", "챙겼", "올렸", "뺏겼", "뺏김", "뺏었", "스틸"
+    )
+
+    internal fun isSpeculativeOrNonKillObjectiveSpeech(rawText: String): Boolean {
+        if ('?' in rawText) return true
+        val norm = normalizeKo(rawText)
+        if (norm.contains("취소") || norm.contains("리셋") || norm.contains("초기화")) return false
+        return SPECULATIVE_OR_NONKILL_PATTERNS.any { norm.contains(it) } ||
+            Regex("(먹은|잡은|나간|끝난)듯").containsMatchIn(norm)
+    }
+
+    internal fun hasObjectiveKeyword(rawText: String): Boolean {
+        val norm = normalizeKo(rawText)
+        val hasBaron = norm.contains("바론") || norm.contains("내셔") || norm.contains("남작")
+        if (hasBaron) return true
+        if (norm.contains("드래곤") || norm.contains("장로") || norm.contains("영혼")) return true
+        if (Regex("[1-4첫]용").containsMatchIn(norm)) return true
+        if (Regex("(우리|상대|아군)(일|이|삼|사)용").containsMatchIn(norm)) return true
+        if (Regex("상대용|우리용|아군용").containsMatchIn(norm)) return true
+        return Regex("(^|\\s|[1-4첫])용(\\s|$|[가-힣])").containsMatchIn(rawText.trim().lowercase())
+    }
+
+    internal fun extractDragonStackCount(norm: String): Int? {
+        return when {
+            norm.contains("영혼") || norm.contains("4용") || Regex("(우리|상대|아군)사용(이네|이야|임|먹|잡|됐|됨)").containsMatchIn(norm) -> 4
+            norm.contains("3용") || Regex("(우리|상대|아군)삼용").containsMatchIn(norm) -> 3
+            norm.contains("2용") || Regex("(우리|상대|아군)이용(이네|이야|임|먹|잡|됐|됨)").containsMatchIn(norm) -> 2
+            norm.contains("1용") || norm.contains("첫용") || Regex("(우리|상대|아군)일용").containsMatchIn(norm) -> 1
+            else -> null
+        }
+    }
+
+    private fun parseObjectiveCommands(cleaned: String, norm: String): List<ParsedVoiceCommand> {
+        if (!hasObjectiveKeyword(cleaned)) return emptyList()
+        if (isSpeculativeOrNonKillObjectiveSpeech(cleaned)) return emptyList()
+
+        val hasBaron = norm.contains("바론") || norm.contains("내셔") || norm.contains("남작")
+        val hasElder = norm.contains("장로")
+        val hasSoul = norm.contains("영혼")
+        val hasDragon = !hasBaron && (
+            hasElder || hasSoul ||
+                norm.contains("드래곤") ||
+                Regex("[1-4첫]용").containsMatchIn(norm) ||
+                Regex("상대용|우리용|아군용").containsMatchIn(norm) ||
+                Regex("(우리|상대|아군)(일|이|삼|사)용").containsMatchIn(norm) ||
+                Regex("(^|\\s|[1-4첫])용(\\s|$|[가-힣])").containsMatchIn(cleaned.lowercase())
+            )
+
+        val out = mutableListOf<ParsedVoiceCommand>()
+        val isCancel = norm.contains("취소") || norm.contains("리셋") || norm.contains("초기화") || norm.contains("잘못")
+
+        val isEnemyExplicit = norm.contains("상대") || norm.contains("적팀") || norm.contains("적이") ||
+            norm.contains("뺏겼") || norm.contains("뺏김") || norm.contains("스틸당") ||
+            Regex("(^|\\s)적\\s*(용|드래곤|장로|바론)").containsMatchIn(cleaned.lowercase())
+        val isAllyExplicit = norm.contains("우리") || norm.contains("아군") || norm.contains("우리가")
+
+        if (hasDragon) {
+            if (isCancel) {
+                out += ParsedVoiceCommand(
+                    role = EnemyRole.JG,
+                    action = VoiceAction.OBJ_DRAGON_CANCEL,
+                    matchedLabel = cleaned
+                )
+            } else {
+                val count = extractDragonStackCount(norm)
+                val hasKillVerb = OBJECTIVE_KILL_VERBS.any { norm.contains(it) }
+                val team: ObjectiveTeam? = when {
+                    isEnemyExplicit && !isAllyExplicit -> ObjectiveTeam.ENEMY
+                    isAllyExplicit && !isEnemyExplicit -> ObjectiveTeam.ALLY
+                    hasElder && hasKillVerb -> ObjectiveTeam.ALLY
+                    else -> null
+                }
+                if (team != null && (hasKillVerb || count != null || hasSoul)) {
+                    out += ParsedVoiceCommand(
+                        role = EnemyRole.JG,
+                        action = if (team == ObjectiveTeam.ALLY) VoiceAction.OBJ_DRAGON_ALLY else VoiceAction.OBJ_DRAGON_ENEMY,
+                        matchedLabel = cleaned,
+                        objectiveCount = if (hasElder) null else count
+                    )
+                }
+            }
+        }
+
+        if (hasBaron) {
+            if (isCancel) {
+                out += ParsedVoiceCommand(
+                    role = EnemyRole.JG,
+                    action = VoiceAction.OBJ_BARON_CANCEL,
+                    matchedLabel = cleaned
+                )
+            } else {
+                val hasKillVerb = OBJECTIVE_KILL_VERBS.any { norm.contains(it) }
+                val hasAssertion = norm.contains("우리바론") || norm.contains("상대바론")
+                if (hasKillVerb || hasAssertion) {
+                    val action = if (isEnemyExplicit && !isAllyExplicit) {
+                        VoiceAction.OBJ_BARON_ENEMY
+                    } else {
+                        VoiceAction.OBJ_BARON_ALLY
+                    }
+                    out += ParsedVoiceCommand(
+                        role = EnemyRole.JG,
+                        action = action,
+                        matchedLabel = cleaned
+                    )
+                }
+            }
+        }
+
+        return out
+    }
+
     internal fun parseSingle(rawText: String, enemies: List<EnemySlot>): List<ParsedVoiceCommand> {
         val cleaned = rawText.trim()
         if (cleaned.isEmpty()) return emptyList()
 
         val norm = normalizeKo(cleaned)
+        val objectiveCmds = parseObjectiveCommands(cleaned, norm)
         val matches = findAllTriggers(norm)
-        if (matches.isEmpty()) return emptyList()
+        if (matches.isEmpty()) return objectiveCmds
 
         val results = mutableListOf<ParsedVoiceCommand>()
+        results.addAll(objectiveCmds)
         var cursor = 0
         var idx = 0
         while (idx < matches.size) {

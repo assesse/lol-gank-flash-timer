@@ -119,10 +119,10 @@ object JungleTrackerEngine {
                 isMainstreamOrKnownJg = false,
                 lv2GankWindow = null,
                 lv3GankWindow = 128..152,
-                fullClearFinishSec = 168,
-                firstFullGankWindow = 172..195,
-                secondClearBotWindow = 242..274,
-                lv6SpikeWindow = 320..365
+                fullClearFinishSec = 171,
+                firstFullGankWindow = 175..198,
+                secondClearBotWindow = 248..282,
+                lv6SpikeWindow = 325..375
             )
 
         // Build Bot-relevant 1st-clear danger windows based on enemy jungle start side

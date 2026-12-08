@@ -54,7 +54,8 @@ private data class AudioCommandJson(
 
 private data class AudioCommandItemJson(
     @SerializedName("role") val role: String? = null,
-    @SerializedName("action") val action: String? = null
+    @SerializedName("action") val action: String? = null,
+    @SerializedName("count") val count: Int? = null
 )
 
 class GeminiQuotaOrBillingException(val httpCode: Int, message: String) : IllegalStateException(message)
@@ -149,18 +150,30 @@ class GeminiAudioCommandClient {
             Ignore background music, keyboard clicks, and ambient chatter.
             Current enemy lineup -> $enemyLineupDesc
 
-            Listen for Korean summoner spell / ultimate / boots callouts targeting one or more enemies:
+            Listen for Korean summoner spell / ultimate / boots / neutral objective callouts:
             - FLASH_DOWN: "노플", "노풀", "플 빠짐", "점멸 빠짐", "플 씀", e.g. "정글 노플", "상대 미드 정글 노플", "이즈 노플", "원딜 서폿 노플"
             - FLASH_UP: "온플", "플 있음", "플 취소"
             - ULT_DOWN: "노궁", "궁 없어", "궁 빠짐", "궁 씀", e.g. "정글 노궁", "말파 궁 없어", "원딜 노플 노궁", "정글 노플 미드 노궁"
             - ULT_UP: "온궁", "궁 있음", "궁 취소"
             - LUCIDITY_ON: "쿨감신"
+            - OBJ_DRAGON_ALLY: Ally confirmed Dragon/Elder kill or confirmed ally Dragon stack count, e.g. "우리 용 먹었네", "우리 1용이네", "우리 2용", "우리 장로 잡았어" (optional "count": 1..4)
+            - OBJ_DRAGON_ENEMY: Enemy confirmed Dragon/Elder kill or stolen Dragon or confirmed enemy stack count, e.g. "상대 용 먹었네", "상대 2용 먹었어", "용 뺏겼네", "상대 영혼 먹었네" (optional "count": 1..4)
+            - OBJ_DRAGON_CANCEL: "용 취소", "드래곤 취소", "장로 취소"
+            - OBJ_BARON_ALLY: Ally confirmed Baron kill, e.g. "우리 바론 먹었네", "바론 잡았어"
+            - OBJ_BARON_ENEMY: Enemy confirmed Baron kill, e.g. "상대 바론 먹었네", "바론 뺏겼네"
+            - OBJ_BARON_CANCEL: "바론 취소"
+
+            CRITICAL ANTI-SPECULATION RULE FOR OBJECTIVES:
+            Return "commands": [] (EMPTY!) if the Dragon/Baron speech is uncertain, speculative, a question, or future/ongoing intent rather than a CONFIRMED kill:
+            - Speculative (MUST return []): "상대 용 먹은거 같은데", "용 먹은 것 같아", "바론 먹었을 수도", "아마 용 먹었을듯", "먹은듯"
+            - Questions (MUST return []): "용 먹었나?", "상대 몇용이지?", "용 언제 나와?"
+            - Planning / conditional / in-progress (MUST return []): "상대 3용이라 막아야 돼", "용 치자", "바론 먹는 중", "용 준비하자"
 
             Note Korean short/slang names: 탑=TOP, 정글=JG, 미드=MID, 원딜/바텀/봇=BOT, 서폿=SUP, 이즈=이즈리얼, 모데=모데카이저, 말파=말파이트, 자헨=Zaahen, 리신=리 신, 쓰레시=쓰레쉬, 케틀=케이틀린, 미포=미스 포츈, 블츠=블리츠크랭크.
-            If there is NO explicit Flash/Ult/Lucidity command (just normal game talk or noise), return "commands": [].
+            If there is NO explicit confirmed command (just normal game talk, speculation, or noise), return "commands": [].
 
             Return strictly valid JSON:
-            {"heard":"transcribed Korean phrase","commands":[{"role":"TOP|JG|MID|BOT|SUP","action":"FLASH_DOWN|FLASH_UP|ULT_DOWN|ULT_UP|LUCIDITY_ON"}]}
+            {"heard":"transcribed Korean phrase","commands":[{"role":"TOP|JG|MID|BOT|SUP|OBJECTIVE","action":"FLASH_DOWN|FLASH_UP|ULT_DOWN|ULT_UP|LUCIDITY_ON|OBJ_DRAGON_ALLY|OBJ_DRAGON_ENEMY|OBJ_DRAGON_CANCEL|OBJ_BARON_ALLY|OBJ_BARON_ENEMY|OBJ_BARON_CANCEL","count":null}]}
         """.trimIndent()
 
         val generationConfig = mutableMapOf<String, Any>(
@@ -276,22 +289,45 @@ class GeminiAudioCommandClient {
             }
 
         val heard = parsed.heard.orEmpty().trim()
+        val isSpeculativeObjectiveHeard = VoiceCommandParser.isSpeculativeOrNonKillObjectiveSpeech(heard)
         val directCommands = parsed.commands.orEmpty().mapNotNull { item ->
-            val role = when (item.role?.uppercase()?.trim()) {
-                "TOP", "탑" -> EnemyRole.TOP
-                "JG", "JUNGLE", "정글" -> EnemyRole.JG
-                "MID", "MIDDLE", "미드" -> EnemyRole.MID
-                "BOT", "ADC", "BOTTOM", "원딜", "바텀", "봇" -> EnemyRole.BOT
-                "SUP", "SUPPORT", "UTILITY", "서폿", "서포터" -> EnemyRole.SUP
-                else -> null
-            } ?: return@mapNotNull null
-
             val action = when (item.action?.uppercase()?.trim()) {
                 "FLASH_DOWN", "NO_FLASH", "FLASH_USED", "FLASH" -> VoiceAction.FLASH_DOWN
                 "FLASH_UP", "FLASH_CANCEL", "CANCEL" -> VoiceAction.FLASH_UP
                 "ULT_DOWN", "NO_ULT", "ULT_USED", "ULT", "R_DOWN", "NO_R" -> VoiceAction.ULT_DOWN
                 "ULT_UP", "ULT_CANCEL", "R_UP" -> VoiceAction.ULT_UP
                 "LUCIDITY_ON", "LUCIDITY", "IONIAN_BOOTS" -> VoiceAction.LUCIDITY_ON
+                "OBJ_DRAGON_ALLY", "DRAGON_ALLY" -> VoiceAction.OBJ_DRAGON_ALLY
+                "OBJ_DRAGON_ENEMY", "DRAGON_ENEMY" -> VoiceAction.OBJ_DRAGON_ENEMY
+                "OBJ_DRAGON_CANCEL", "DRAGON_CANCEL" -> VoiceAction.OBJ_DRAGON_CANCEL
+                "OBJ_BARON_ALLY", "BARON_ALLY" -> VoiceAction.OBJ_BARON_ALLY
+                "OBJ_BARON_ENEMY", "BARON_ENEMY" -> VoiceAction.OBJ_BARON_ENEMY
+                "OBJ_BARON_CANCEL", "BARON_CANCEL" -> VoiceAction.OBJ_BARON_CANCEL
+                else -> null
+            } ?: return@mapNotNull null
+
+            if (action.isObjective) {
+                if (action != VoiceAction.OBJ_DRAGON_CANCEL &&
+                    action != VoiceAction.OBJ_BARON_CANCEL &&
+                    isSpeculativeObjectiveHeard
+                ) {
+                    return@mapNotNull null
+                }
+                val validCount = item.count?.takeIf { it in 1..4 }
+                return@mapNotNull ParsedVoiceCommand(
+                    role = EnemyRole.JG,
+                    action = action,
+                    matchedLabel = heard.ifEmpty { action.labelKo },
+                    objectiveCount = validCount
+                )
+            }
+
+            val role = when (item.role?.uppercase()?.trim()) {
+                "TOP", "탑" -> EnemyRole.TOP
+                "JG", "JUNGLE", "정글" -> EnemyRole.JG
+                "MID", "MIDDLE", "미드" -> EnemyRole.MID
+                "BOT", "ADC", "BOTTOM", "원딜", "바텀", "봇" -> EnemyRole.BOT
+                "SUP", "SUPPORT", "UTILITY", "서폿", "서포터" -> EnemyRole.SUP
                 else -> null
             } ?: return@mapNotNull null
 

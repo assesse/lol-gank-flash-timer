@@ -20,11 +20,14 @@ import com.duorank.gankflashtimer.domain.GankAlertLevel
 import com.duorank.gankflashtimer.domain.JungleDatabase
 import com.duorank.gankflashtimer.domain.JungleTrackerEngine
 import com.duorank.gankflashtimer.domain.KoreanSearch
+import com.duorank.gankflashtimer.domain.ObjectiveState
+import com.duorank.gankflashtimer.domain.ObjectiveTracker
 import com.duorank.gankflashtimer.domain.RoleCandidate
 import com.duorank.gankflashtimer.domain.RoleClassifier
 import com.duorank.gankflashtimer.domain.TeamSide
 import com.duorank.gankflashtimer.domain.VoiceAction
 import com.duorank.gankflashtimer.domain.VoiceCommandParser
+import com.duorank.gankflashtimer.domain.VoiceLine
 import com.duorank.gankflashtimer.ui.AlertController
 import com.duorank.gankflashtimer.ui.NoteSpec
 import org.junit.Assert.assertEquals
@@ -115,8 +118,8 @@ class DomainVerificationTest {
         val lee3Camp = JungleTrackerEngine.evaluate(leeSin, TeamSide.BLUE, EnemyStartSide.UNKNOWN, 135)
         assertEquals(GankAlertLevel.DANGER, lee3Camp.alertLevel)
 
-        // Karthus hyper-clear finishes ~2:26 (146s), threatens Bot at 2:36 (156s)
-        val karthusGank = JungleTrackerEngine.evaluate(karthus, TeamSide.BLUE, EnemyStartSide.TOP_SIDE, 156)
+        // Karthus Diamond 1-Smite hyper-clear finishes ~2:34 (154s), threatens Bot at 2:44 (164s)
+        val karthusGank = JungleTrackerEngine.evaluate(karthus, TeamSide.BLUE, EnemyStartSide.TOP_SIDE, 164)
         assertEquals(GankAlertLevel.DANGER, karthusGank.alertLevel)
 
         // Zaahen Bot-side start (Bot->Top) clears away from Bot at 2:55 (175s) -> SAFE at Bot
@@ -218,14 +221,14 @@ class DomainVerificationTest {
         val karthus = champs.first { it.id == "Karthus" }
 
         val zMs = JungleTrackerEngine.campMilestones(zaahen)
-        assertTrue(zMs.topQuadrantSec in 105..120)
-        assertTrue(zMs.fiveCampSec in 140..155)
-        assertEquals(168, zMs.sixCampSec)
+        assertTrue(zMs.topQuadrantSec in 110..124)
+        assertTrue(zMs.fiveCampSec in 148..162)
+        assertEquals(172, zMs.sixCampSec)
         assertTrue(zMs.topQuadrantSec < zMs.fiveCampSec && zMs.fiveCampSec < zMs.sixCampSec)
 
         val kMs = JungleTrackerEngine.campMilestones(karthus)
         assertTrue(kMs.topQuadrantSec < zMs.topQuadrantSec)
-        assertEquals(146, kMs.sixCampSec)
+        assertEquals(154, kMs.sixCampSec)
 
         assertEquals("윗캠프 정리 끝났습니다. 아래쪽 동선 주의하세요.", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.TOP_QUADRANT_DONE, EnemyStartSide.TOP_SIDE))
         assertEquals("아랫캠프 정리 끝났습니다. 위쪽 동선 이동 중입니다.", JungleTrackerEngine.milestoneVoiceText(ClearMilestone.TOP_QUADRANT_DONE, EnemyStartSide.BOT_SIDE))
@@ -302,7 +305,7 @@ class DomainVerificationTest {
         val rawDirCandidates = listOf(File("src/main/res/raw"), File("app/src/main/res/raw"))
         val rawDir = rawDirCandidates.firstOrNull { it.exists() } ?: error("res/raw not found")
         val mp3s = rawDir.listFiles { f -> f.extension == "mp3" }.orEmpty()
-        assertEquals(46, mp3s.size)
+        assertEquals(58, mp3s.size)
         assertTrue(mp3s.all { it.length() > 3000L })
     }
 
@@ -690,5 +693,125 @@ class DomainVerificationTest {
         assertEquals("정글, 미드 궁 돌았습니다.", ultEvent.textKo)
         assertEquals(10L, announcedUlt[EnemyRole.JG])
         assertEquals(11L, announcedUlt[EnemyRole.MID])
+    }
+
+    @Test
+    fun objectiveTimersVoiceParsingAndBriefingsWorkSafely() {
+        val enemies = listOf(EnemySlot(role = EnemyRole.JG, champion = null))
+
+        // Confirmed Dragon & Baron voice commands
+        val enemyDragon = VoiceCommandParser.parse(listOf("상대 용 먹었네"), enemies)
+        assertEquals(listOf(VoiceAction.OBJ_DRAGON_ENEMY), enemyDragon.map { it.action })
+
+        val allyFirstDragon = VoiceCommandParser.parse(listOf("우리 1용이네"), enemies)
+        assertEquals(listOf(VoiceAction.OBJ_DRAGON_ALLY), allyFirstDragon.map { it.action })
+        assertEquals(1, allyFirstDragon.first().objectiveCount)
+
+        val enemySecondDragon = VoiceCommandParser.parse(listOf("상대 2용 먹었어"), enemies)
+        assertEquals(listOf(VoiceAction.OBJ_DRAGON_ENEMY), enemySecondDragon.map { it.action })
+        assertEquals(2, enemySecondDragon.first().objectiveCount)
+
+        val dragonStolen = VoiceCommandParser.parse(listOf("용 뺏겼네"), enemies)
+        assertEquals(listOf(VoiceAction.OBJ_DRAGON_ENEMY), dragonStolen.map { it.action })
+
+        val enemySoul = VoiceCommandParser.parse(listOf("상대 영혼 먹었네"), enemies)
+        assertEquals(listOf(VoiceAction.OBJ_DRAGON_ENEMY), enemySoul.map { it.action })
+        assertEquals(4, enemySoul.first().objectiveCount)
+
+        val allyElder = VoiceCommandParser.parse(listOf("우리 장로 잡았어"), enemies)
+        assertEquals(listOf(VoiceAction.OBJ_DRAGON_ALLY), allyElder.map { it.action })
+
+        val allyBaron = VoiceCommandParser.parse(listOf("우리 바론 먹었네"), enemies)
+        assertEquals(listOf(VoiceAction.OBJ_BARON_ALLY), allyBaron.map { it.action })
+
+        val enemyBaron = VoiceCommandParser.parse(listOf("상대 바론 먹었어"), enemies)
+        assertEquals(listOf(VoiceAction.OBJ_BARON_ENEMY), enemyBaron.map { it.action })
+
+        val cancelDragon = VoiceCommandParser.parse(listOf("용 취소"), enemies)
+        assertEquals(listOf(VoiceAction.OBJ_DRAGON_CANCEL), cancelDragon.map { it.action })
+
+        val cancelBaron = VoiceCommandParser.parse(listOf("바론 취소"), enemies)
+        assertEquals(listOf(VoiceAction.OBJ_BARON_CANCEL), cancelBaron.map { it.action })
+
+        // Speculative / uncertain / ongoing / question objective speech MUST be rejected
+        val speculativePhrases = listOf(
+            "상대 용 먹은거 같은데",
+            "용 먹은 것 같아",
+            "용 먹었나?",
+            "상대 3용이라 막아야 돼",
+            "용 치자",
+            "바론 먹는 중",
+            "바론 먹었을 수도",
+            "유용하게 쓰자"
+        )
+        for (phrase in speculativePhrases) {
+            val parsed = VoiceCommandParser.parse(listOf(phrase), enemies)
+            assertTrue("Speculative phrase should be ignored: $phrase -> $parsed", parsed.isEmpty())
+        }
+
+        // Gemini JSON speculative safety double-check
+        val audioClient = GeminiAudioCommandClient()
+        val halluSpec = audioClient.parseAudioCommandJson(
+            """{"heard":"상대 용 먹은거 같은데","commands":[{"role":"OBJECTIVE","action":"OBJ_DRAGON_ENEMY"}]}""",
+            enemies
+        )
+        assertTrue(halluSpec.commands.isEmpty())
+
+        val validJsonObj = audioClient.parseAudioCommandJson(
+            """{"heard":"우리 2용이네","commands":[{"role":"OBJECTIVE","action":"OBJ_DRAGON_ALLY","count":2}]}""",
+            enemies
+        )
+        assertEquals(listOf(VoiceAction.OBJ_DRAGON_ALLY), validJsonObj.commands.map { it.action })
+        assertEquals(2, validJsonObj.commands.first().objectiveCount)
+
+        // ObjectiveTracker: initial 90s / 30s & respawn 90s / 30s + Elder 6:00 phase
+        val fired = mutableSetOf<String>()
+        val initObj = ObjectiveState()
+        val at330 = ObjectiveTracker.evaluateBriefingsToSpeak(
+            state = initObj,
+            gameTimeSec = 210, // 3:30 -> 90s before 5:00 Dragon
+            isGameClockRunning = true,
+            nowElapsedMs = 0L,
+            alreadyFiredKeys = fired
+        )
+        assertEquals(listOf(VoiceLine.DRAGON_90), at330.map { it.voiceLine })
+        at330.forEach { fired.add(it.key) }
+
+        val at330Repeat = ObjectiveTracker.evaluateBriefingsToSpeak(
+            state = initObj,
+            gameTimeSec = 211,
+            isGameClockRunning = true,
+            nowElapsedMs = 0L,
+            alreadyFiredKeys = fired
+        )
+        assertTrue(at330Repeat.isEmpty())
+
+        val at1830Baron = ObjectiveTracker.evaluateBriefingsToSpeak(
+            state = initObj,
+            gameTimeSec = 1110, // 18:30 -> 90s before 20:00 Baron
+            isGameClockRunning = true,
+            nowElapsedMs = 0L,
+            alreadyFiredKeys = fired
+        )
+        assertEquals(listOf(VoiceLine.BARON_90), at1830Baron.map { it.voiceLine })
+
+        val elderRespawn = ObjectiveState(
+            allyDragonCount = 4,
+            enemyDragonCount = 2,
+            isElderPhase = true,
+            dragonDownElapsedMs = 10_000L,
+            dragonDownGameSec = 1500,
+            dragonEventId = 5L
+        )
+        assertEquals(1860, ObjectiveTracker.returnDragonGameSec(elderRespawn))
+        assertEquals(330, ObjectiveTracker.remainingDragonSec(elderRespawn, 40_000L))
+        val elder30 = ObjectiveTracker.evaluateBriefingsToSpeak(
+            state = elderRespawn,
+            gameTimeSec = 1830,
+            isGameClockRunning = false,
+            nowElapsedMs = 10_000L + 330_000L, // 30s left on Elder
+            alreadyFiredKeys = fired
+        )
+        assertEquals(listOf(VoiceLine.ELDER_30), elder30.map { it.voiceLine })
     }
 }

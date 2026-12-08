@@ -263,6 +263,12 @@ class AlertController(context: Context) {
                 VoiceLine.FIVE_CAMP -> R.raw.voice_f_five
                 VoiceLine.SIX_CAMP_BOT -> R.raw.voice_f_six_bot
                 VoiceLine.SIX_CAMP_TOP -> R.raw.voice_f_six_top
+                VoiceLine.DRAGON_90 -> R.raw.obj_f_dragon_90
+                VoiceLine.DRAGON_30 -> R.raw.obj_f_dragon_30
+                VoiceLine.ELDER_90 -> R.raw.obj_f_elder_90
+                VoiceLine.ELDER_30 -> R.raw.obj_f_elder_30
+                VoiceLine.BARON_90 -> R.raw.obj_f_baron_90
+                VoiceLine.BARON_30 -> R.raw.obj_f_baron_30
             }
             VoiceTone.MALE -> when (line) {
                 VoiceLine.TOP_QUADRANT_DONE -> R.raw.voice_m_top
@@ -270,6 +276,12 @@ class AlertController(context: Context) {
                 VoiceLine.FIVE_CAMP -> R.raw.voice_m_five
                 VoiceLine.SIX_CAMP_BOT -> R.raw.voice_m_six_bot
                 VoiceLine.SIX_CAMP_TOP -> R.raw.voice_m_six_top
+                VoiceLine.DRAGON_90 -> R.raw.obj_m_dragon_90
+                VoiceLine.DRAGON_30 -> R.raw.obj_m_dragon_30
+                VoiceLine.ELDER_90 -> R.raw.obj_m_elder_90
+                VoiceLine.ELDER_30 -> R.raw.obj_m_elder_30
+                VoiceLine.BARON_90 -> R.raw.obj_m_baron_90
+                VoiceLine.BARON_30 -> R.raw.obj_m_baron_30
             }
         }
     }

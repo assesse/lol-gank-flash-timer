@@ -62,6 +62,9 @@ import com.duorank.gankflashtimer.domain.FlashCalculator
 import com.duorank.gankflashtimer.domain.GankAlertLevel
 import com.duorank.gankflashtimer.domain.JungleDatabase
 import com.duorank.gankflashtimer.domain.JungleTrackerEngine
+import com.duorank.gankflashtimer.domain.ObjectiveState
+import com.duorank.gankflashtimer.domain.ObjectiveTeam
+import com.duorank.gankflashtimer.domain.ObjectiveTracker
 import com.duorank.gankflashtimer.domain.SightedZone
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -84,6 +87,13 @@ fun InGameScreen(
     onCycleUltRank: (EnemyRole) -> Unit,
     onToggleCosmic: (EnemyRole) -> Unit,
     onToggleLucidity: (EnemyRole) -> Unit,
+    onRecordDragon: (ObjectiveTeam) -> Unit,
+    onAdjustDragonLate: () -> Unit,
+    onCancelDragon: () -> Unit,
+    onCycleDragonCount: (ObjectiveTeam) -> Unit,
+    onRecordBaron: () -> Unit,
+    onAdjustBaronLate: () -> Unit,
+    onCancelBaron: () -> Unit,
     onAssignChampion: (EnemyRole, Champion) -> Unit,
     onSwapRoles: (EnemyRole, EnemyRole) -> Unit,
     onToggleVoice: () -> Unit,
@@ -131,12 +141,12 @@ fun InGameScreen(
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         // S26 Ultra (~860dp safe height) gets lush 192dp tactical top panel; smaller screens scale cleanly
-        val tacticalHeight = if (maxHeight >= 760.dp) 190.dp else 166.dp
-        val minimapSize = if (maxHeight >= 760.dp) 172.dp else 150.dp
+        val tacticalHeight = if (maxHeight >= 760.dp) 176.dp else 154.dp
+        val minimapSize = if (maxHeight >= 760.dp) 158.dp else 140.dp
 
         Column(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // 1. Compact HUD Top Bar: Back | Clock (-5s / 02:45 / +5s / 0:55) | OP.GG + Mic + Alert Mode
             Row(
@@ -573,12 +583,27 @@ fun InGameScreen(
             }
             }
 
+            // 2.5 Compact Neutral Objective Timer Bar (Dragon/Elder + Baron Nashor)
+            ObjectiveTimerBar(
+                objectives = uiState.objectives,
+                nowElapsedMs = uiState.nowElapsedMs,
+                gameTimeSec = uiState.gameTimeSec,
+                isGameClockRunning = uiState.isGameClockRunning,
+                onRecordDragon = onRecordDragon,
+                onAdjustDragonLate = onAdjustDragonLate,
+                onCancelDragon = onCancelDragon,
+                onCycleDragonCount = onCycleDragonCount,
+                onRecordBaron = onRecordBaron,
+                onAdjustBaronLate = onAdjustBaronLate,
+                onCancelBaron = onCancelBaron
+            )
+
             // 3. Five Enemy Flash Timer Cards (TOP, JG, MID, BOT, SUP — ZERO SCROLL)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 uiState.enemies.forEach { slot ->
                     EnemyFlashCard(
@@ -638,6 +663,309 @@ private fun SmallClockBtn(label: String, onClick: () -> Unit) {
             fontWeight = FontWeight.Bold,
             color = HextechColors.TextSecondary
         )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ObjectiveTimerBar(
+    objectives: ObjectiveState,
+    nowElapsedMs: Long,
+    gameTimeSec: Int,
+    isGameClockRunning: Boolean,
+    onRecordDragon: (ObjectiveTeam) -> Unit,
+    onAdjustDragonLate: () -> Unit,
+    onCancelDragon: () -> Unit,
+    onCycleDragonCount: (ObjectiveTeam) -> Unit,
+    onRecordBaron: () -> Unit,
+    onAdjustBaronLate: () -> Unit,
+    onCancelBaron: () -> Unit
+) {
+    val dragonRem = ObjectiveTracker.remainingDragonSec(objectives, nowElapsedMs)
+    val dragonReturnSec = ObjectiveTracker.returnDragonGameSec(objectives)
+    val dragonInitRem = if (!objectives.isDragonOnRespawn &&
+        objectives.dragonEventId == 0L &&
+        (isGameClockRunning || gameTimeSec > 0) &&
+        gameTimeSec < ObjectiveTracker.DRAGON_FIRST_SPAWN_SEC
+    ) {
+        ObjectiveTracker.DRAGON_FIRST_SPAWN_SEC - gameTimeSec
+    } else null
+    val dragonUrgent = (dragonRem != null && dragonRem <= 30) || (dragonInitRem != null && dragonInitRem <= 30)
+    val dragonWardSoon = (dragonRem != null && dragonRem in 31..90) || (dragonInitRem != null && dragonInitRem in 31..90)
+
+    val dragonBorderColor = when {
+        dragonUrgent -> HextechColors.DangerCrimson
+        objectives.isElderPhase && objectives.isDragonOnRespawn -> Color(0xFFA855F7)
+        objectives.isDragonOnRespawn -> HextechColors.HextechGold
+        dragonWardSoon -> HextechColors.WarningAmber
+        else -> HextechColors.BorderSubtle
+    }
+    val dragonBgColor = when {
+        dragonUrgent -> Color(0xFF281219)
+        objectives.isElderPhase && objectives.isDragonOnRespawn -> Color(0xFF1E132E)
+        objectives.isDragonOnRespawn -> Color(0xFF1F1912)
+        else -> HextechColors.SurfaceDark
+    }
+
+    val baronRem = ObjectiveTracker.remainingBaronSec(objectives, nowElapsedMs)
+    val baronReturnSec = ObjectiveTracker.returnBaronGameSec(objectives)
+    val baronInitRem = if (!objectives.isBaronOnRespawn &&
+        objectives.baronEventId == 0L &&
+        (isGameClockRunning || gameTimeSec > 0) &&
+        gameTimeSec < ObjectiveTracker.BARON_FIRST_SPAWN_SEC
+    ) {
+        ObjectiveTracker.BARON_FIRST_SPAWN_SEC - gameTimeSec
+    } else null
+    val baronUrgent = (baronRem != null && baronRem <= 30) || (baronInitRem != null && baronInitRem <= 30)
+    val baronWardSoon = (baronRem != null && baronRem in 31..90) || (baronInitRem != null && baronInitRem in 31..90)
+
+    val baronBorderColor = when {
+        baronUrgent -> HextechColors.DangerCrimson
+        objectives.isBaronOnRespawn -> Color(0xFF9333EA)
+        baronWardSoon -> HextechColors.WarningAmber
+        else -> HextechColors.BorderSubtle
+    }
+    val baronBgColor = when {
+        baronUrgent -> Color(0xFF281219)
+        objectives.isBaronOnRespawn -> Color(0xFF1B122A)
+        else -> HextechColors.SurfaceDark
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Left: Dragon / Elder
+        Row(
+            modifier = Modifier
+                .weight(1.18f)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(10.dp))
+                .background(dragonBgColor)
+                .border(1.dp, dragonBorderColor, RoundedCornerShape(10.dp))
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            if (dragonRem != null) {
+                Column(verticalArrangement = Arrangement.Center) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = if (objectives.isElderPhase) "장로" else "용",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (objectives.isElderPhase) Color(0xFFD8B4FE) else HextechColors.HextechGold
+                        )
+                        Text(
+                            text = FlashCalculator.formatMinSec(dragonRem),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (dragonUrgent) Color(0xFFFCA5A5) else HextechColors.TextPrimary
+                        )
+                    }
+                    val subText = buildString {
+                        dragonReturnSec?.let { append("@${FlashCalculator.formatMinSec(it)} · ") }
+                        append("${objectives.allyDragonCount}:${objectives.enemyDragonCount}")
+                    }
+                    Text(
+                        text = subText,
+                        fontSize = 9.sp,
+                        color = HextechColors.TextSecondary,
+                        maxLines = 1
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 30.dp, height = 28.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(HextechColors.SurfaceElevated)
+                            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(7.dp))
+                            .clickable { onAdjustDragonLate() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("-10", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color(0xFF2B181C))
+                            .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
+                            .clickable { onCancelDragon() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("✕", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.Center) {
+                    Text(
+                        text = if (objectives.isElderPhase) "장로" else "드래곤",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (objectives.isElderPhase) Color(0xFFD8B4FE) else HextechColors.HextechGold
+                    )
+                    val readyLabel = when {
+                        dragonInitRem != null -> "-${FlashCalculator.formatMinSec(dragonInitRem)}"
+                        isGameClockRunning || gameTimeSec >= ObjectiveTracker.DRAGON_FIRST_SPAWN_SEC -> "출현"
+                        else -> "5:00"
+                    }
+                    Text(
+                        text = readyLabel,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (dragonWardSoon || dragonUrgent) HextechColors.WarningAmber else HextechColors.TextMuted
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color(0xFF112936))
+                            .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.65f), RoundedCornerShape(7.dp))
+                            .combinedClickable(
+                                onClick = { onRecordDragon(ObjectiveTeam.ALLY) },
+                                onLongClick = { onCycleDragonCount(ObjectiveTeam.ALLY) }
+                            )
+                            .padding(horizontal = 7.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "아${objectives.allyDragonCount}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF7DD3FC)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color(0xFF2D161E))
+                            .border(1.dp, HextechColors.DangerCrimson.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
+                            .combinedClickable(
+                                onClick = { onRecordDragon(ObjectiveTeam.ENEMY) },
+                                onLongClick = { onCycleDragonCount(ObjectiveTeam.ENEMY) }
+                            )
+                            .padding(horizontal = 7.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "적${objectives.enemyDragonCount}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFCA5A5)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Right: Baron Nashor
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(10.dp))
+                .background(baronBgColor)
+                .border(1.dp, baronBorderColor, RoundedCornerShape(10.dp))
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            if (baronRem != null) {
+                Column(verticalArrangement = Arrangement.Center) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "바론",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFC084FC)
+                        )
+                        Text(
+                            text = FlashCalculator.formatMinSec(baronRem),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (baronUrgent) Color(0xFFFCA5A5) else HextechColors.TextPrimary
+                        )
+                    }
+                    Text(
+                        text = baronReturnSec?.let { "@${FlashCalculator.formatMinSec(it)}" } ?: "6:00 리스폰",
+                        fontSize = 9.sp,
+                        color = HextechColors.TextSecondary,
+                        maxLines = 1
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 30.dp, height = 28.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(HextechColors.SurfaceElevated)
+                            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(7.dp))
+                            .clickable { onAdjustBaronLate() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("-10", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color(0xFF2B181C))
+                            .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
+                            .clickable { onCancelBaron() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("✕", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.Center) {
+                    Text(
+                        text = "바론",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFC084FC)
+                    )
+                    val baronReady = when {
+                        baronInitRem != null -> "-${FlashCalculator.formatMinSec(baronInitRem)}"
+                        isGameClockRunning || gameTimeSec >= ObjectiveTracker.BARON_FIRST_SPAWN_SEC -> "출현"
+                        else -> "20:00"
+                    }
+                    Text(
+                        text = baronReady,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (baronWardSoon || baronUrgent) HextechColors.WarningAmber else HextechColors.TextMuted
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Color(0xFF26173B))
+                        .border(1.dp, Color(0xFF9333EA), RoundedCornerShape(7.dp))
+                        .clickable { onRecordBaron() }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "처치",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFE9D5FF)
+                    )
+                }
+            }
+        }
     }
 }
 

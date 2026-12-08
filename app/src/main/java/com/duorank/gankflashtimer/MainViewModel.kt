@@ -32,6 +32,10 @@ import com.duorank.gankflashtimer.domain.JungleDatabase
 import com.duorank.gankflashtimer.domain.JungleTrackerEngine
 import com.duorank.gankflashtimer.domain.JungleTrackerState
 import com.duorank.gankflashtimer.domain.KoreanSearch
+import com.duorank.gankflashtimer.domain.ObjectiveBriefingMatch
+import com.duorank.gankflashtimer.domain.ObjectiveState
+import com.duorank.gankflashtimer.domain.ObjectiveTeam
+import com.duorank.gankflashtimer.domain.ObjectiveTracker
 import com.duorank.gankflashtimer.domain.ParsedVoiceCommand
 import com.duorank.gankflashtimer.domain.SightedZone
 import com.duorank.gankflashtimer.domain.TeamSide
@@ -89,6 +93,7 @@ data class MainUiState(
         startSide = EnemyStartSide.UNKNOWN,
         gameTimeSec = 0
     ),
+    val objectives: ObjectiveState = ObjectiveState(),
 
     // Settings verification feedback
     val isTestingGemini: Boolean = false,
@@ -150,12 +155,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var gameClockAnchorElapsedMs: Long = 0L
     private var lastAlertLevel: GankAlertLevel = GankAlertLevel.SAFE
     private val firedMilestones = mutableSetOf<ClearMilestone>()
+    private val firedObjectiveBriefings = mutableSetOf<String>()
     private val announced30sEventIds = mutableMapOf<EnemyRole, Long>()
     private val announcedUpEventIds = mutableMapOf<EnemyRole, Long>()
     private val announcedUltUpEventIds = mutableMapOf<EnemyRole, Long>()
     private val prefetchingKeys = mutableSetOf<String>()
     private var nextFlashEventId: Long = 1L
     private var nextUltEventId: Long = 1L
+    private var nextDragonEventId: Long = 1L
+    private var nextBaronEventId: Long = 1L
     private val lastVoiceTriggerAtMs = mutableMapOf<Pair<EnemyRole, VoiceAction>, Long>()
     private var voiceFeedbackSetAtMs: Long = 0L
     private var inFlightVoiceAnalyses: Int = 0
@@ -317,6 +325,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sightedAgeSec = computedGameSec - current.sightedAtGameSec
                 )
 
+                var spokeCampThisTick = false
                 if (current.screen == AppScreen.IN_GAME && current.isGameClockRunning && !tracker.isFirstClearDone) {
                     val jgChamp = updatedEnemies.firstOrNull { it.role == EnemyRole.JG }?.champion
                     val milestones = JungleTrackerEngine.campMilestones(jgChamp)
@@ -333,6 +342,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 val line = JungleTrackerEngine.milestoneVoiceLine(milestone, current.enemyStartSide)
                                 if (!spokenFlashThisTick) {
                                     playCampLineWithLatencyGuard(line, current.settings.voiceTone, current.settings.alertMode)
+                                    spokeCampThisTick = true
                                 }
                                 spokeMilestoneThisTick = true
                             } else if (computedGameSec > sec + 4) {
@@ -356,10 +366,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 lastAlertLevel = tracker.alertLevel
 
-                val activeFeedback = if (current.lastVoiceFeedback != null &&
+                // Evaluate 90s ward-prep and 30s spawn briefings for Dragon/Elder & Baron before clearing 0s timers
+                var nextObjectives = current.objectives
+                if (current.screen == AppScreen.IN_GAME) {
+                    val objBriefings = ObjectiveTracker.evaluateBriefingsToSpeak(
+                        state = nextObjectives,
+                        gameTimeSec = computedGameSec,
+                        isGameClockRunning = current.isGameClockRunning,
+                        nowElapsedMs = now,
+                        alreadyFiredKeys = firedObjectiveBriefings
+                    )
+                    if (objBriefings.isNotEmpty()) {
+                        objBriefings.forEach { firedObjectiveBriefings.add(it.key) }
+                        val primaryObj = objBriefings.first()
+                        if (!spokenFlashThisTick && !spokeCampThisTick) {
+                            playCampLineWithLatencyGuard(
+                                primaryObj.voiceLine,
+                                current.settings.voiceTone,
+                                current.settings.alertMode
+                            )
+                        }
+                        showVoiceBanner("⚔ ${primaryObj.bannerTitle}", isError = false)
+                    }
+                }
+                if (nextObjectives.isDragonOnRespawn &&
+                    (ObjectiveTracker.remainingDragonSec(nextObjectives, now) ?: 1) <= 0
+                ) {
+                    nextObjectives = nextObjectives.copy(dragonDownElapsedMs = null, dragonDownGameSec = null)
+                }
+                if (nextObjectives.isBaronOnRespawn &&
+                    (ObjectiveTracker.remainingBaronSec(nextObjectives, now) ?: 1) <= 0
+                ) {
+                    nextObjectives = nextObjectives.copy(baronDownElapsedMs = null, baronDownGameSec = null)
+                }
+
+                val latestFeedback = _uiState.value.lastVoiceFeedback
+                val latestFeedbackError = _uiState.value.isVoiceFeedbackError
+                val activeFeedback = if (latestFeedback != null &&
                     (now - voiceFeedbackSetAtMs) <= 4500L
                 ) {
-                    current.lastVoiceFeedback
+                    latestFeedback
                 } else null
 
                 _uiState.update {
@@ -369,8 +415,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         enemies = updatedEnemies,
                         sightedZone = activeSighted,
                         trackerState = tracker,
+                        objectives = nextObjectives,
                         lastVoiceFeedback = activeFeedback,
-                        isVoiceFeedbackError = if (activeFeedback != null) it.isVoiceFeedbackError else false
+                        isVoiceFeedbackError = if (activeFeedback != null) latestFeedbackError else false
                     )
                 }
             }
@@ -478,6 +525,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startGame() {
         lastAlertLevel = GankAlertLevel.SAFE
         firedMilestones.clear()
+        firedObjectiveBriefings.clear()
         announced30sEventIds.clear()
         announcedUpEventIds.clear()
         announcedUltUpEventIds.clear()
@@ -560,11 +608,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         gameClockAnchorElapsedMs = now
         lastAlertLevel = GankAlertLevel.SAFE
         firedMilestones.clear()
+        firedObjectiveBriefings.clear()
         _uiState.update { st ->
             st.copy(
                 gameTimeSec = 0,
                 isGameClockRunning = false,
                 sightedZone = SightedZone.NONE,
+                objectives = ObjectiveState(),
                 trackerState = JungleTrackerEngine.evaluate(
                     champion = st.enemyJungler,
                     ourTeamSide = st.ourTeamSide,
@@ -730,6 +780,137 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun recordDragonTaken(
+        team: ObjectiveTeam,
+        explicitCount: Int? = null,
+        elapsedOverrideMs: Long? = null
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        val effectiveMs = elapsedOverrideMs?.coerceAtMost(now) ?: now
+        val lateOffsetSec = ((now - effectiveMs) / 1000L).toInt().coerceAtLeast(0)
+        firedObjectiveBriefings.removeAll { it.startsWith("dragon:") }
+        _uiState.update { st ->
+            val obj = st.objectives
+            val downGameSec = if (st.isGameClockRunning || st.gameTimeSec > 0) {
+                (st.gameTimeSec - lateOffsetSec).coerceAtLeast(0)
+            } else null
+
+            val nextAlly: Int
+            val nextEnemy: Int
+            if (obj.isElderPhase) {
+                nextAlly = obj.allyDragonCount
+                nextEnemy = obj.enemyDragonCount
+            } else if (team == ObjectiveTeam.ALLY) {
+                nextAlly = explicitCount?.coerceIn(0, 4) ?: (obj.allyDragonCount + 1).coerceAtMost(4)
+                nextEnemy = obj.enemyDragonCount
+            } else {
+                nextAlly = obj.allyDragonCount
+                nextEnemy = explicitCount?.coerceIn(0, 4) ?: (obj.enemyDragonCount + 1).coerceAtMost(4)
+            }
+
+            val nextElderPhase = obj.isElderPhase || nextAlly >= 4 || nextEnemy >= 4
+            val eventId = nextDragonEventId++
+            st.copy(
+                objectives = obj.copy(
+                    allyDragonCount = nextAlly,
+                    enemyDragonCount = nextEnemy,
+                    isElderPhase = nextElderPhase,
+                    dragonDownElapsedMs = effectiveMs,
+                    dragonDownGameSec = downGameSec,
+                    dragonEventId = eventId
+                )
+            )
+        }
+    }
+
+    fun adjustDragonLate(deltaSec: Int = -10) {
+        _uiState.update { st ->
+            val obj = st.objectives
+            val downMs = obj.dragonDownElapsedMs ?: return@update st
+            st.copy(
+                objectives = obj.copy(
+                    dragonDownElapsedMs = downMs + (deltaSec * 1000L),
+                    dragonDownGameSec = obj.dragonDownGameSec?.let { (it + deltaSec).coerceAtLeast(0) }
+                )
+            )
+        }
+    }
+
+    fun cancelDragonTimer() {
+        firedObjectiveBriefings.removeAll { it.startsWith("dragon:") }
+        _uiState.update { st ->
+            st.copy(
+                objectives = st.objectives.copy(
+                    dragonDownElapsedMs = null,
+                    dragonDownGameSec = null,
+                    dragonEventId = 0L
+                )
+            )
+        }
+    }
+
+    fun cycleDragonCount(team: ObjectiveTeam) {
+        _uiState.update { st ->
+            val obj = st.objectives
+            val nextAlly = if (team == ObjectiveTeam.ALLY) (obj.allyDragonCount + 1) % 5 else obj.allyDragonCount
+            val nextEnemy = if (team == ObjectiveTeam.ENEMY) (obj.enemyDragonCount + 1) % 5 else obj.enemyDragonCount
+            val nextElder = nextAlly >= 4 || nextEnemy >= 4
+            st.copy(
+                objectives = obj.copy(
+                    allyDragonCount = nextAlly,
+                    enemyDragonCount = nextEnemy,
+                    isElderPhase = nextElder
+                )
+            )
+        }
+    }
+
+    fun recordBaronTaken(elapsedOverrideMs: Long? = null) {
+        val now = SystemClock.elapsedRealtime()
+        val effectiveMs = elapsedOverrideMs?.coerceAtMost(now) ?: now
+        val lateOffsetSec = ((now - effectiveMs) / 1000L).toInt().coerceAtLeast(0)
+        firedObjectiveBriefings.removeAll { it.startsWith("baron:") }
+        _uiState.update { st ->
+            val downGameSec = if (st.isGameClockRunning || st.gameTimeSec > 0) {
+                (st.gameTimeSec - lateOffsetSec).coerceAtLeast(0)
+            } else null
+            val eventId = nextBaronEventId++
+            st.copy(
+                objectives = st.objectives.copy(
+                    baronDownElapsedMs = effectiveMs,
+                    baronDownGameSec = downGameSec,
+                    baronEventId = eventId
+                )
+            )
+        }
+    }
+
+    fun adjustBaronLate(deltaSec: Int = -10) {
+        _uiState.update { st ->
+            val obj = st.objectives
+            val downMs = obj.baronDownElapsedMs ?: return@update st
+            st.copy(
+                objectives = obj.copy(
+                    baronDownElapsedMs = downMs + (deltaSec * 1000L),
+                    baronDownGameSec = obj.baronDownGameSec?.let { (it + deltaSec).coerceAtLeast(0) }
+                )
+            )
+        }
+    }
+
+    fun cancelBaronTimer() {
+        firedObjectiveBriefings.removeAll { it.startsWith("baron:") }
+        _uiState.update { st ->
+            st.copy(
+                objectives = st.objectives.copy(
+                    baronDownElapsedMs = null,
+                    baronDownGameSec = null,
+                    baronEventId = 0L
+                )
+            )
+        }
+    }
+
     fun cycleUltRank(role: EnemyRole) {
         var appliedLabel = "자동"
         _uiState.update { st ->
@@ -829,12 +1010,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         setVoiceTone(tone)
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isGeneratingVoices = true,
-                    voiceGenStatus = "Gemini ${tone.labelKo} 음성 생성 중 (0/11)..."
-                )
-            }
             val targets = buildList {
                 VoiceLine.entries.forEach { add("camp_${it.key}" to it.textKo) }
                 listOf(
@@ -850,6 +1025,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             FlashVoiceBatcher.buildFlashText(roles, type)
                     )
                 }
+            }
+            _uiState.update {
+                it.copy(
+                    isGeneratingVoices = true,
+                    voiceGenStatus = "Gemini ${tone.labelKo} 음성 생성 중 (0/${targets.size})..."
+                )
             }
 
             val latencies = mutableListOf<Long>()
@@ -1052,7 +1233,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             castElapsedOverrideMs = utteranceStartElapsedMs
                         )
                     } else if (audioRes.heardText.isNotBlank()) {
-                        showVoiceBanner("🎙 인식: \"${audioRes.heardText.take(26)}\"", isError = false)
+                        if (VoiceCommandParser.hasObjectiveKeyword(audioRes.heardText) &&
+                            VoiceCommandParser.isSpeculativeOrNonKillObjectiveSpeech(audioRes.heardText)
+                        ) {
+                            showVoiceBanner("🎙 추측/미확정 보류: \"${audioRes.heardText.take(22)}\"", isError = false)
+                        } else {
+                            showVoiceBanner("🎙 인식: \"${audioRes.heardText.take(26)}\"", isError = false)
+                        }
                     } else {
                         showVoiceBanner("🎙 음성 작음/무음 인식", isError = true)
                     }
@@ -1085,7 +1272,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         } else if (isFinal) {
             hypotheses.firstOrNull()?.takeIf { it.isNotBlank() }?.let { heard ->
-                showVoiceBanner("🎙 인식: \"${heard.take(26)}\"", isError = false)
+                if (VoiceCommandParser.hasObjectiveKeyword(heard) &&
+                    VoiceCommandParser.isSpeculativeOrNonKillObjectiveSpeech(heard)
+                ) {
+                    showVoiceBanner("🎙 추측/미확정 보류: \"${heard.take(22)}\"", isError = false)
+                } else {
+                    showVoiceBanner("🎙 인식: \"${heard.take(26)}\"", isError = false)
+                }
             }
         }
     }
@@ -1146,6 +1339,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (slot != null && !slot.hasLucidityBoots) {
                         toggleLucidityBoots(cmd.role)
                         appliedSummaries.add("${cmd.role.spokenKo} 쿨감신")
+                    }
+                }
+                VoiceAction.OBJ_DRAGON_ALLY -> {
+                    recordDragonTaken(
+                        team = ObjectiveTeam.ALLY,
+                        explicitCount = cmd.objectiveCount,
+                        elapsedOverrideMs = castElapsedOverrideMs
+                    )
+                    val stackSuffix = cmd.objectiveCount?.let { " ${it}스택" }.orEmpty()
+                    appliedSummaries.add("우리 용$stackSuffix")
+                }
+                VoiceAction.OBJ_DRAGON_ENEMY -> {
+                    recordDragonTaken(
+                        team = ObjectiveTeam.ENEMY,
+                        explicitCount = cmd.objectiveCount,
+                        elapsedOverrideMs = castElapsedOverrideMs
+                    )
+                    val stackSuffix = cmd.objectiveCount?.let { " ${it}스택" }.orEmpty()
+                    appliedSummaries.add("상대 용$stackSuffix")
+                }
+                VoiceAction.OBJ_DRAGON_CANCEL -> {
+                    if (_uiState.value.objectives.isDragonOnRespawn) {
+                        cancelDragonTimer()
+                        appliedSummaries.add("용 취소")
+                    }
+                }
+                VoiceAction.OBJ_BARON_ALLY -> {
+                    recordBaronTaken(elapsedOverrideMs = castElapsedOverrideMs)
+                    appliedSummaries.add("우리 바론")
+                }
+                VoiceAction.OBJ_BARON_ENEMY -> {
+                    recordBaronTaken(elapsedOverrideMs = castElapsedOverrideMs)
+                    appliedSummaries.add("상대 바론")
+                }
+                VoiceAction.OBJ_BARON_CANCEL -> {
+                    if (_uiState.value.objectives.isBaronOnRespawn) {
+                        cancelBaronTimer()
+                        appliedSummaries.add("바론 취소")
                     }
                 }
             }

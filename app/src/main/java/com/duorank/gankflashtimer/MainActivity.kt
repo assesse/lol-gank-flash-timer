@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.duorank.gankflashtimer.domain.ObjectiveTeam
 import com.duorank.gankflashtimer.ui.GeminiAudioRecorder
 import com.duorank.gankflashtimer.ui.HextechTheme
 import com.duorank.gankflashtimer.ui.InGameScreen
@@ -228,6 +229,13 @@ class MainActivity : ComponentActivity() {
                             onCycleUltRank = viewModel::cycleUltRank,
                             onToggleCosmic = viewModel::toggleCosmicInsight,
                             onToggleLucidity = viewModel::toggleLucidityBoots,
+                            onRecordDragon = { team -> viewModel.recordDragonTaken(team) },
+                            onAdjustDragonLate = { viewModel.adjustDragonLate(-10) },
+                            onCancelDragon = viewModel::cancelDragonTimer,
+                            onCycleDragonCount = viewModel::cycleDragonCount,
+                            onRecordBaron = { viewModel.recordBaronTaken() },
+                            onAdjustBaronLate = { viewModel.adjustBaronLate(-10) },
+                            onCancelBaron = viewModel::cancelBaronTimer,
                             onAssignChampion = viewModel::assignChampionToSlot,
                             onSwapRoles = viewModel::swapEnemyRoles,
                             onToggleVoice = {
