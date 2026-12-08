@@ -1,0 +1,197 @@
+package com.duorank.gankflashtimer
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.MediaStore
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.duorank.gankflashtimer.ui.HextechTheme
+import com.duorank.gankflashtimer.ui.InGameScreen
+import com.duorank.gankflashtimer.ui.SettingsSheet
+import com.duorank.gankflashtimer.ui.SetupScreen
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: MainViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+
+        setContent {
+            HextechTheme {
+                val uiState by viewModel.uiState.collectAsState()
+                val context = LocalContext.current
+                val view = LocalView.current
+                var showSettings by remember { mutableStateOf(false) }
+                var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
+
+                // Enforce screen stays awake whenever InGame HUD is open OR any timer/clock is active
+                LaunchedEffect(uiState.shouldKeepScreenOn) {
+                    view.keepScreenOn = uiState.shouldKeepScreenOn
+                    if (uiState.shouldKeepScreenOn) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+                DisposableEffect(Unit) {
+                    onDispose {
+                        view.keepScreenOn = false
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+
+                val takePictureLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.TakePicture()
+                ) { success ->
+                    val uri = pendingCaptureUri
+                    if (success && uri != null) {
+                        decodeBitmapFromUri(uri)?.let { bmp ->
+                            viewModel.scanLoadingScreen(bmp)
+                        } ?: Toast.makeText(context, "촬영 이미지를 불러오지 못했습니다.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+
+                val launchCameraWithUri: () -> Unit = {
+                    val uri = createTempCaptureUri()
+                    pendingCaptureUri = uri
+                    takePictureLauncher.launch(uri)
+                }
+
+                val cameraPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    if (granted) {
+                        launchCameraWithUri()
+                    } else {
+                        Toast.makeText(context, "카메라 권한이 필요합니다.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+
+                val galleryLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.PickVisualMedia()
+                ) { uri ->
+                    if (uri != null) {
+                        decodeBitmapFromUri(uri)?.let { bmp ->
+                            viewModel.scanLoadingScreen(bmp)
+                        } ?: Toast.makeText(context, "이미지를 불러오지 못했습니다.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+
+                when (uiState.screen) {
+                    AppScreen.SETUP -> {
+                        SetupScreen(
+                            uiState = uiState,
+                            onSelectTeamSide = viewModel::setTeamSide,
+                            onSwapScannedTeams = viewModel::swapScannedTeams,
+                            onCaptureLoadingScreen = {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    launchCameraWithUri()
+                                } else {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            },
+                            onPickGalleryPhoto = {
+                                galleryLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onSyncLiveFromRiot = viewModel::syncLiveFromRiot,
+                            onSearchQueryChange = viewModel::updateSearchQuery,
+                            onFilterChange = viewModel::setChampionFilter,
+                            onSelectEnemyJungler = viewModel::selectEnemyJungler,
+                            onStartGame = viewModel::startGame,
+                            onOpenSettings = { showSettings = true }
+                        )
+                    }
+
+                    AppScreen.IN_GAME -> {
+                        InGameScreen(
+                            uiState = uiState,
+                            onBackToSetup = viewModel::backToSetup,
+                            onToggleGameClock = viewModel::toggleGameClock,
+                            onAdjustGameClock = viewModel::adjustGameClock,
+                            onSyncClock55 = viewModel::syncGameClockTo55,
+                            onResetGameClock = viewModel::resetGameClock,
+                            onSelectStartSide = viewModel::setEnemyStartSide,
+                            onReportSighted = viewModel::reportSighted,
+                            onTriggerFlash = viewModel::triggerFlash,
+                            onAdjustFlashLate = { role -> viewModel.adjustFlashLate(role, -10) },
+                            onCancelFlash = viewModel::cancelFlash,
+                            onToggleCosmic = viewModel::toggleCosmicInsight,
+                            onToggleLucidity = viewModel::toggleLucidityBoots,
+                            onAssignChampion = viewModel::assignChampionToSlot,
+                            onCycleAlertMode = viewModel::cycleAlertMode
+                        )
+                    }
+                }
+
+                if (showSettings) {
+                    SettingsSheet(
+                        settings = uiState.settings,
+                        isTestingGemini = uiState.isTestingGemini,
+                        geminiTestStatus = uiState.geminiTestStatus,
+                        isTestingRiot = uiState.isTestingRiot,
+                        riotTestStatus = uiState.riotTestStatus,
+                        onTestGemini = viewModel::testGeminiConnection,
+                        onTestRiot = viewModel::testRiotConnection,
+                        onSave = viewModel::saveSettings,
+                        onDismiss = { showSettings = false }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun createTempCaptureUri(): Uri {
+        val dir = File(cacheDir, "captures").apply { mkdirs() }
+        val file = File(dir, "loading_${System.currentTimeMillis()}.jpg")
+        return FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+    }
+
+    private fun decodeBitmapFromUri(uri: Uri): Bitmap? {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val src = ImageDecoder.createSource(contentResolver, uri)
+                ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
+                    decoder.isMutableRequired = true
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                MediaStore.Images.Media.getBitmap(contentResolver, uri)
+            }
+        }.getOrNull()
+    }
+}

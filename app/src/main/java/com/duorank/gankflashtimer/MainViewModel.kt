@@ -1,0 +1,821 @@
+package com.duorank.gankflashtimer
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.os.SystemClock
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.duorank.gankflashtimer.data.AppSettings
+import com.duorank.gankflashtimer.data.ChampionRepository
+import com.duorank.gankflashtimer.data.GeminiVisionClient
+import com.duorank.gankflashtimer.data.LoadingScanResult
+import com.duorank.gankflashtimer.data.RiotSpectatorClient
+import com.duorank.gankflashtimer.data.ScannedPlayer
+import com.duorank.gankflashtimer.data.SettingsStore
+import com.duorank.gankflashtimer.domain.AlertMode
+import com.duorank.gankflashtimer.domain.Champion
+import com.duorank.gankflashtimer.domain.CosmicSource
+import com.duorank.gankflashtimer.domain.EnemyRole
+import com.duorank.gankflashtimer.domain.EnemySlot
+import com.duorank.gankflashtimer.domain.EnemyStartSide
+import com.duorank.gankflashtimer.domain.FlashCalculator
+import com.duorank.gankflashtimer.domain.GankAlertLevel
+import com.duorank.gankflashtimer.domain.JungleDatabase
+import com.duorank.gankflashtimer.domain.JungleTrackerEngine
+import com.duorank.gankflashtimer.domain.JungleTrackerState
+import com.duorank.gankflashtimer.domain.KoreanSearch
+import com.duorank.gankflashtimer.domain.SightedZone
+import com.duorank.gankflashtimer.domain.TeamSide
+import com.duorank.gankflashtimer.ui.AlertController
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+enum class AppScreen {
+    SETUP,
+    IN_GAME
+}
+
+enum class ChampionFilter {
+    JUNGLE_PICKS,
+    ALL
+}
+
+data class MainUiState(
+    val screen: AppScreen = AppScreen.SETUP,
+    val allChampions: List<Champion> = emptyList(),
+    val searchQuery: String = "",
+    val championFilter: ChampionFilter = ChampionFilter.JUNGLE_PICKS,
+    val settings: AppSettings = AppSettings(),
+
+    // Game & Enemy State
+    val ourTeamSide: TeamSide = TeamSide.BLUE,
+    val enemies: List<EnemySlot> = EnemyRole.entries.map { EnemySlot(role = it) },
+    val lastScanResult: LoadingScanResult? = null,
+    val enemyStartSide: EnemyStartSide = EnemyStartSide.UNKNOWN,
+    val sightedZone: SightedZone = SightedZone.NONE,
+    val sightedAtGameSec: Int = 0,
+
+    // Scan / Sync Status
+    val isScanning: Boolean = false,
+    val scanStatusBanner: String? = null,
+    val scanErrorBanner: String? = null,
+
+    // Clock & Live Timers
+    val gameTimeSec: Int = 0,
+    val isGameClockRunning: Boolean = false,
+    val nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+    val trackerState: JungleTrackerState = JungleTrackerEngine.evaluate(
+        champion = null,
+        ourTeamSide = TeamSide.BLUE,
+        startSide = EnemyStartSide.UNKNOWN,
+        gameTimeSec = 0
+    ),
+
+    // Settings verification feedback
+    val isTestingGemini: Boolean = false,
+    val geminiTestStatus: String? = null,
+    val isTestingRiot: Boolean = false,
+    val riotTestStatus: String? = null
+) {
+    val enemyJungler: Champion?
+        get() = enemies.firstOrNull { it.role == EnemyRole.JG }?.champion
+
+    val filteredChampions: List<Champion>
+        get() {
+            val base = if (searchQuery.isNotBlank()) {
+                allChampions.filter { KoreanSearch.matches(it, searchQuery) }
+            } else if (championFilter == ChampionFilter.JUNGLE_PICKS) {
+                allChampions.filter { JungleDatabase.isRecommendedJungler(it) }
+            } else {
+                allChampions
+            }
+            return base
+        }
+
+    val shouldKeepScreenOn: Boolean
+        get() = screen == AppScreen.IN_GAME ||
+            isGameClockRunning ||
+            enemies.any { it.isFlashOnCooldown }
+
+    val lookupRiotId: String?
+        get() = settings.myRiotId.takeIf { it.isNotBlank() }
+            ?: enemies.firstNotNullOfOrNull { it.riotId?.takeIf { id -> id.isNotBlank() } }
+            ?: lastScanResult?.let { scan ->
+                (scan.blueTeam + scan.redTeam).firstOrNull { it.riotId.isNotBlank() }?.riotId
+            }
+}
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val settingsStore = SettingsStore(application)
+    private val geminiClient = GeminiVisionClient()
+    private val riotClient = RiotSpectatorClient()
+    private val alertController = AlertController(application)
+
+    private val _uiState = MutableStateFlow(MainUiState())
+    val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    // Monotonic anchor for zero-drift game clock
+    private var gameClockBaseSec: Int = 0
+    private var gameClockAnchorElapsedMs: Long = 0L
+    private var lastAlertLevel: GankAlertLevel = GankAlertLevel.SAFE
+
+    init {
+        val loadedSettings = settingsStore.load()
+        val champs = runCatching { ChampionRepository.loadFromAssets(application) }.getOrDefault(emptyList())
+        _uiState.update {
+            it.copy(
+                allChampions = champs,
+                settings = loadedSettings,
+                ourTeamSide = loadedSettings.teamSide
+            )
+        }
+        startTicker()
+    }
+
+    private fun startTicker() {
+        viewModelScope.launch {
+            while (isActive) {
+                delay(200L)
+                val now = SystemClock.elapsedRealtime()
+                val current = _uiState.value
+
+                val computedGameSec = if (current.isGameClockRunning) {
+                    val deltaSec = ((now - gameClockAnchorElapsedMs) / 1000L).toInt().coerceAtLeast(0)
+                    (gameClockBaseSec + deltaSec).coerceAtLeast(0)
+                } else {
+                    current.gameTimeSec
+                }
+
+                // Auto-clear expired Flash cooldowns and notify user subtly
+                var anyFlashCameUp = false
+                val updatedEnemies = current.enemies.map { slot ->
+                    if (slot.isFlashOnCooldown) {
+                        val rem = FlashCalculator.remainingFlashSec(
+                            castElapsedMs = slot.flashCastElapsedMs,
+                            nowElapsedMs = now,
+                            hasCosmicInsight = slot.hasCosmicInsight,
+                            hasLucidityBoots = slot.hasLucidityBoots
+                        )
+                        if (rem <= 0) {
+                            anyFlashCameUp = true
+                            slot.copy(flashCastElapsedMs = null, flashCastGameSec = null)
+                        } else {
+                            slot
+                        }
+                    } else {
+                        slot
+                    }
+                }
+                if (anyFlashCameUp && current.screen == AppScreen.IN_GAME) {
+                    alertController.triggerFlashUpAlert(current.settings.alertMode)
+                }
+
+                // Clear expired 25s sighted zone
+                val activeSighted = if (current.sightedZone != SightedZone.NONE &&
+                    (computedGameSec - current.sightedAtGameSec) in 0..25
+                ) {
+                    current.sightedZone
+                } else {
+                    SightedZone.NONE
+                }
+
+                val tracker = JungleTrackerEngine.evaluate(
+                    champion = updatedEnemies.firstOrNull { it.role == EnemyRole.JG }?.champion,
+                    ourTeamSide = current.ourTeamSide,
+                    startSide = current.enemyStartSide,
+                    gameTimeSec = computedGameSec,
+                    sightedZone = activeSighted,
+                    sightedAgeSec = computedGameSec - current.sightedAtGameSec
+                )
+
+                if (current.screen == AppScreen.IN_GAME &&
+                    current.isGameClockRunning &&
+                    tracker.alertLevel == GankAlertLevel.DANGER &&
+                    lastAlertLevel != GankAlertLevel.DANGER
+                ) {
+                    alertController.triggerGankDangerAlert(current.settings.alertMode)
+                }
+                lastAlertLevel = tracker.alertLevel
+
+                _uiState.update {
+                    it.copy(
+                        nowElapsedMs = now,
+                        gameTimeSec = computedGameSec,
+                        enemies = updatedEnemies,
+                        sightedZone = activeSighted,
+                        trackerState = tracker
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun setChampionFilter(filter: ChampionFilter) {
+        _uiState.update { it.copy(championFilter = filter) }
+    }
+
+    fun setTeamSide(side: TeamSide) {
+        settingsStore.saveTeamSide(side)
+        _uiState.update { st ->
+            val updatedEnemies = st.lastScanResult?.let { scan ->
+                val enemyRow = if (side == TeamSide.BLUE) scan.redTeam else scan.blueTeam
+                slotsFromScanned(enemyRow)
+            } ?: st.enemies
+            st.copy(
+                ourTeamSide = side,
+                settings = st.settings.copy(teamSide = side),
+                enemies = updatedEnemies,
+                trackerState = JungleTrackerEngine.evaluate(
+                    champion = updatedEnemies.firstOrNull { it.role == EnemyRole.JG }?.champion,
+                    ourTeamSide = side,
+                    startSide = st.enemyStartSide,
+                    gameTimeSec = st.gameTimeSec
+                )
+            )
+        }
+    }
+
+    fun swapScannedTeams() {
+        val nextSide = if (_uiState.value.ourTeamSide == TeamSide.BLUE) TeamSide.RED else TeamSide.BLUE
+        setTeamSide(nextSide)
+    }
+
+    fun selectEnemyJungler(champion: Champion) {
+        _uiState.update { st ->
+            val updated = st.enemies.map { slot ->
+                if (slot.role == EnemyRole.JG) {
+                    slot.copy(champion = champion)
+                } else {
+                    slot
+                }
+            }
+            st.copy(
+                enemies = updated,
+                scanErrorBanner = null,
+                trackerState = JungleTrackerEngine.evaluate(
+                    champion = champion,
+                    ourTeamSide = st.ourTeamSide,
+                    startSide = st.enemyStartSide,
+                    gameTimeSec = st.gameTimeSec
+                )
+            )
+        }
+    }
+
+    fun assignChampionToSlot(role: EnemyRole, champion: Champion) {
+        _uiState.update { st ->
+            val updated = st.enemies.map { slot ->
+                if (slot.role == role) slot.copy(champion = champion) else slot
+            }
+            st.copy(
+                enemies = updated,
+                trackerState = JungleTrackerEngine.evaluate(
+                    champion = updated.firstOrNull { it.role == EnemyRole.JG }?.champion,
+                    ourTeamSide = st.ourTeamSide,
+                    startSide = st.enemyStartSide,
+                    gameTimeSec = st.gameTimeSec
+                )
+            )
+        }
+    }
+
+    fun startGame() {
+        lastAlertLevel = GankAlertLevel.SAFE
+        _uiState.update { it.copy(screen = AppScreen.IN_GAME) }
+    }
+
+    fun backToSetup() {
+        _uiState.update { it.copy(screen = AppScreen.SETUP) }
+    }
+
+    fun toggleGameClock() {
+        val now = SystemClock.elapsedRealtime()
+        _uiState.update { st ->
+            if (st.isGameClockRunning) {
+                val deltaSec = ((now - gameClockAnchorElapsedMs) / 1000L).toInt().coerceAtLeast(0)
+                val exact = (gameClockBaseSec + deltaSec).coerceAtLeast(0)
+                gameClockBaseSec = exact
+                st.copy(gameTimeSec = exact, isGameClockRunning = false)
+            } else {
+                gameClockBaseSec = st.gameTimeSec
+                gameClockAnchorElapsedMs = now
+                st.copy(isGameClockRunning = true)
+            }
+        }
+    }
+
+    fun adjustGameClock(deltaSec: Int) {
+        val now = SystemClock.elapsedRealtime()
+        _uiState.update { st ->
+            val next = (st.gameTimeSec + deltaSec).coerceAtLeast(0)
+            gameClockBaseSec = next
+            gameClockAnchorElapsedMs = now
+            st.copy(
+                gameTimeSec = next,
+                trackerState = JungleTrackerEngine.evaluate(
+                    champion = st.enemyJungler,
+                    ourTeamSide = st.ourTeamSide,
+                    startSide = st.enemyStartSide,
+                    gameTimeSec = next
+                )
+            )
+        }
+    }
+
+    fun syncGameClockTo55() {
+        val now = SystemClock.elapsedRealtime()
+        gameClockBaseSec = JungleDatabase.CAMP_SPAWN_SEC
+        gameClockAnchorElapsedMs = now
+        _uiState.update { st ->
+            st.copy(
+                gameTimeSec = JungleDatabase.CAMP_SPAWN_SEC,
+                isGameClockRunning = true,
+                trackerState = JungleTrackerEngine.evaluate(
+                    champion = st.enemyJungler,
+                    ourTeamSide = st.ourTeamSide,
+                    startSide = st.enemyStartSide,
+                    gameTimeSec = JungleDatabase.CAMP_SPAWN_SEC
+                )
+            )
+        }
+    }
+
+    fun resetGameClock() {
+        val now = SystemClock.elapsedRealtime()
+        gameClockBaseSec = 0
+        gameClockAnchorElapsedMs = now
+        lastAlertLevel = GankAlertLevel.SAFE
+        _uiState.update { st ->
+            st.copy(
+                gameTimeSec = 0,
+                isGameClockRunning = false,
+                sightedZone = SightedZone.NONE,
+                trackerState = JungleTrackerEngine.evaluate(
+                    champion = st.enemyJungler,
+                    ourTeamSide = st.ourTeamSide,
+                    startSide = st.enemyStartSide,
+                    gameTimeSec = 0
+                )
+            )
+        }
+    }
+
+    fun setEnemyStartSide(side: EnemyStartSide) {
+        _uiState.update { st ->
+            st.copy(
+                enemyStartSide = side,
+                trackerState = JungleTrackerEngine.evaluate(
+                    champion = st.enemyJungler,
+                    ourTeamSide = st.ourTeamSide,
+                    startSide = side,
+                    gameTimeSec = st.gameTimeSec
+                )
+            )
+        }
+    }
+
+    fun reportSighted(zone: SightedZone) {
+        _uiState.update { st ->
+            val nextZone = if (st.sightedZone == zone) SightedZone.NONE else zone
+            st.copy(
+                sightedZone = nextZone,
+                sightedAtGameSec = st.gameTimeSec
+            )
+        }
+    }
+
+    fun triggerFlash(role: EnemyRole) {
+        val now = SystemClock.elapsedRealtime()
+        _uiState.update { st ->
+            val slot = st.enemies.firstOrNull { it.role == role } ?: return@update st
+            if (!slot.hasFlashSpell) {
+                // Re-enable Flash spell if user tapped NO FLASH slot
+                val reEnabled = st.enemies.map {
+                    if (it.role == role) it.copy(hasFlashSpell = true) else it
+                }
+                return@update st.copy(enemies = reEnabled)
+            }
+            if (slot.isFlashOnCooldown) return@update st
+
+            // Auto-start game clock if it was still sitting idle at 0:00
+            val shouldStartClock = !st.isGameClockRunning && st.gameTimeSec == 0
+            if (shouldStartClock) {
+                gameClockBaseSec = 0
+                gameClockAnchorElapsedMs = now
+            }
+
+            val updated = st.enemies.map {
+                if (it.role == role) {
+                    it.copy(
+                        flashCastElapsedMs = now,
+                        flashCastGameSec = st.gameTimeSec
+                    )
+                } else it
+            }
+            st.copy(
+                enemies = updated,
+                isGameClockRunning = if (shouldStartClock) true else st.isGameClockRunning
+            )
+        }
+    }
+
+    fun adjustFlashLate(role: EnemyRole, deltaSec: Int = -10) {
+        _uiState.update { st ->
+            val updated = st.enemies.map { slot ->
+                if (slot.role == role && slot.flashCastElapsedMs != null) {
+                    val newElapsed = slot.flashCastElapsedMs + (deltaSec * 1000L)
+                    val newGameSec = slot.flashCastGameSec?.let { (it + deltaSec).coerceAtLeast(0) }
+                    slot.copy(
+                        flashCastElapsedMs = newElapsed,
+                        flashCastGameSec = newGameSec
+                    )
+                } else slot
+            }
+            st.copy(enemies = updated)
+        }
+    }
+
+    fun cancelFlash(role: EnemyRole) {
+        _uiState.update { st ->
+            val updated = st.enemies.map { slot ->
+                if (slot.role == role) {
+                    slot.copy(flashCastElapsedMs = null, flashCastGameSec = null)
+                } else slot
+            }
+            st.copy(enemies = updated)
+        }
+    }
+
+    fun toggleCosmicInsight(role: EnemyRole) {
+        _uiState.update { st ->
+            val updated = st.enemies.map { slot ->
+                if (slot.role == role) {
+                    val nextOn = !slot.hasCosmicInsight
+                    val nextSource = if (slot.cosmicSource == CosmicSource.RIOT_CONFIRMED) {
+                        if (nextOn) CosmicSource.MANUAL_ON else CosmicSource.MANUAL_OFF
+                    } else if (nextOn) {
+                        CosmicSource.MANUAL_ON
+                    } else {
+                        CosmicSource.MANUAL_OFF
+                    }
+                    slot.copy(hasCosmicInsight = nextOn, cosmicSource = nextSource)
+                } else slot
+            }
+            st.copy(enemies = updated)
+        }
+    }
+
+    fun toggleLucidityBoots(role: EnemyRole) {
+        _uiState.update { st ->
+            val updated = st.enemies.map { slot ->
+                if (slot.role == role) {
+                    slot.copy(hasLucidityBoots = !slot.hasLucidityBoots)
+                } else slot
+            }
+            st.copy(enemies = updated)
+        }
+    }
+
+    fun toggleHasFlashSpell(role: EnemyRole) {
+        _uiState.update { st ->
+            val updated = st.enemies.map { slot ->
+                if (slot.role == role) {
+                    val nextHasFlash = !slot.hasFlashSpell
+                    slot.copy(
+                        hasFlashSpell = nextHasFlash,
+                        flashCastElapsedMs = if (nextHasFlash) slot.flashCastElapsedMs else null,
+                        flashCastGameSec = if (nextHasFlash) slot.flashCastGameSec else null
+                    )
+                } else slot
+            }
+            st.copy(enemies = updated)
+        }
+    }
+
+    fun cycleAlertMode() {
+        val all = AlertMode.entries
+        val cur = _uiState.value.settings.alertMode
+        val next = all[(all.indexOf(cur) + 1) % all.size]
+        settingsStore.saveAlertMode(next)
+        _uiState.update { it.copy(settings = it.settings.copy(alertMode = next)) }
+    }
+
+    fun saveSettings(
+        geminiApiKey: String,
+        geminiModel: String,
+        riotApiKey: String,
+        myRiotId: String,
+        riotPlatform: String
+    ) {
+        settingsStore.saveApiSettings(geminiApiKey, geminiModel, riotApiKey, myRiotId, riotPlatform)
+        _uiState.update {
+            it.copy(
+                settings = settingsStore.load(),
+                geminiTestStatus = null,
+                riotTestStatus = null
+            )
+        }
+    }
+
+    fun testGeminiConnection(apiKey: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTestingGemini = true, geminiTestStatus = null) }
+            val result = geminiClient.resolveBestFlashModel(apiKey)
+            result.fold(
+                onSuccess = { model ->
+                    _uiState.update {
+                        it.copy(
+                            isTestingGemini = false,
+                            geminiTestStatus = "연결 성공 · 추천 모델: $model"
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    _uiState.update {
+                        it.copy(
+                            isTestingGemini = false,
+                            geminiTestStatus = e.message ?: "연결 실패"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun testRiotConnection(riotApiKey: String, platform: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTestingRiot = true, riotTestStatus = null) }
+            val result = riotClient.verifyApiKey(riotApiKey, platform)
+            result.fold(
+                onSuccess = { msg ->
+                    _uiState.update { it.copy(isTestingRiot = false, riotTestStatus = msg) }
+                },
+                onFailure = { e ->
+                    _uiState.update {
+                        it.copy(
+                            isTestingRiot = false,
+                            riotTestStatus = e.message ?: "Riot 키 확인 실패"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun scanLoadingScreen(bitmap: Bitmap) {
+        val st = _uiState.value
+        val geminiKey = st.settings.geminiApiKey.trim()
+        if (geminiKey.isEmpty()) {
+            _uiState.update {
+                it.copy(scanErrorBanner = "우측 상단 ⚙ 설정에서 Gemini API 키를 먼저 입력해 주세요.")
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isScanning = true,
+                    scanStatusBanner = "Gemini 로딩화면 인식 중...",
+                    scanErrorBanner = null
+                )
+            }
+
+            val scanRes = geminiClient.analyzeLoadingScreen(
+                apiKey = geminiKey,
+                preferredModel = st.settings.geminiModel,
+                bitmap = bitmap,
+                champions = st.allChampions
+            )
+
+            scanRes.fold(
+                onSuccess = { result ->
+                    val detectedSide = detectTeamSideFromRiotId(
+                        myRiotId = st.settings.myRiotId,
+                        blue = result.blueTeam,
+                        red = result.redTeam
+                    ) ?: st.ourTeamSide
+
+                    settingsStore.saveTeamSide(detectedSide)
+                    val enemyTeam = if (detectedSide == TeamSide.BLUE) result.redTeam else result.blueTeam
+                    val baseSlots = slotsFromScanned(enemyTeam)
+
+                    _uiState.update { cur ->
+                        cur.copy(
+                            ourTeamSide = detectedSide,
+                            settings = cur.settings.copy(teamSide = detectedSide),
+                            lastScanResult = result,
+                            enemies = baseSlots,
+                            scanStatusBanner = "인식 완료 (${result.modelUsed}) · 영감 룬 자동 필터링됨",
+                            trackerState = JungleTrackerEngine.evaluate(
+                                champion = baseSlots.firstOrNull { it.role == EnemyRole.JG }?.champion,
+                                ourTeamSide = detectedSide,
+                                startSide = cur.enemyStartSide,
+                                gameTimeSec = cur.gameTimeSec
+                            )
+                        )
+                    }
+
+                    // Tier 1 upgrade: Try Riot Spectator-V5 for 100% Cosmic Insight (8347) confirmation
+                    val riotKey = st.settings.riotApiKey.trim()
+                    val candidateRiotId = st.settings.myRiotId.takeIf { it.isNotBlank() }
+                        ?: (result.blueTeam + result.redTeam).firstOrNull { '#' in it.riotId }?.riotId
+
+                    if (riotKey.isNotEmpty() && !candidateRiotId.isNullOrBlank()) {
+                        _uiState.update {
+                            it.copy(scanStatusBanner = "Riot API로 우주적 통찰력(8347) 정밀 조회 중...")
+                        }
+                        val liveRes = riotClient.fetchLiveMatch(
+                            riotApiKey = riotKey,
+                            riotId = candidateRiotId,
+                            platform = st.settings.riotPlatform,
+                            champions = st.allChampions
+                        )
+                        liveRes.fold(
+                            onSuccess = { live ->
+                                applyLiveMatchResult(live)
+                                _uiState.update {
+                                    it.copy(
+                                        isScanning = false,
+                                        scanStatusBanner = "Riot API 연동 완료 · 우통 100% 확정 ✓"
+                                    )
+                                }
+                            },
+                            onFailure = {
+                                _uiState.update {
+                                    it.copy(
+                                        isScanning = false,
+                                        scanStatusBanner = "로딩 스캔 완료 · 영감 룬 미보유 적 자동 제외됨"
+                                    )
+                                }
+                            }
+                        )
+                    } else {
+                        _uiState.update { it.copy(isScanning = false) }
+                    }
+                },
+                onFailure = { e ->
+                    _uiState.update {
+                        it.copy(
+                            isScanning = false,
+                            scanStatusBanner = null,
+                            scanErrorBanner = e.message ?: "이미지 인식 중 오류가 발생했습니다."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun syncLiveFromRiot(overrideRiotId: String? = null) {
+        val st = _uiState.value
+        val riotKey = st.settings.riotApiKey.trim()
+        val riotId = overrideRiotId?.trim()?.takeIf { it.isNotEmpty() } ?: st.settings.myRiotId.trim()
+
+        if (riotKey.isEmpty()) {
+            _uiState.update { it.copy(scanErrorBanner = "⚙ 설정에서 Riot API 키를 입력해 주세요.") }
+            return
+        }
+        if (riotId.isEmpty()) {
+            _uiState.update { it.copy(scanErrorBanner = "소환사명#태그를 입력하면 실시간 게임을 불러옵니다.") }
+            return
+        }
+
+        if (!overrideRiotId.isNullOrBlank() && overrideRiotId != st.settings.myRiotId) {
+            settingsStore.saveApiSettings(
+                geminiApiKey = st.settings.geminiApiKey,
+                geminiModel = st.settings.geminiModel,
+                riotApiKey = riotKey,
+                myRiotId = riotId,
+                riotPlatform = st.settings.riotPlatform
+            )
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isScanning = true,
+                    scanStatusBanner = "Riot 실시간 게임 조회 중 ($riotId)...",
+                    scanErrorBanner = null
+                )
+            }
+
+            val res = riotClient.fetchLiveMatch(
+                riotApiKey = riotKey,
+                riotId = riotId,
+                platform = st.settings.riotPlatform,
+                champions = st.allChampions
+            )
+
+            res.fold(
+                onSuccess = { live ->
+                    applyLiveMatchResult(live)
+                    _uiState.update {
+                        it.copy(
+                            isScanning = false,
+                            settings = settingsStore.load(),
+                            scanStatusBanner = "Riot 실시간 연동 완료 · 우통 100% 확정 ✓"
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    _uiState.update {
+                        it.copy(
+                            isScanning = false,
+                            scanStatusBanner = null,
+                            scanErrorBanner = e.message ?: "실시간 게임 조회 실패"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private fun applyLiveMatchResult(live: com.duorank.gankflashtimer.data.LiveMatchResult) {
+        val now = SystemClock.elapsedRealtime()
+        settingsStore.saveTeamSide(live.ourTeamSide)
+        if (live.gameLengthSec > 0 && !_uiState.value.isGameClockRunning && _uiState.value.gameTimeSec == 0) {
+            gameClockBaseSec = live.gameLengthSec
+            gameClockAnchorElapsedMs = now
+        }
+        _uiState.update { cur ->
+            val nextTime = if (cur.gameTimeSec == 0 && live.gameLengthSec > 0) live.gameLengthSec else cur.gameTimeSec
+            cur.copy(
+                ourTeamSide = live.ourTeamSide,
+                settings = cur.settings.copy(teamSide = live.ourTeamSide),
+                enemies = live.enemies,
+                gameTimeSec = nextTime,
+                trackerState = JungleTrackerEngine.evaluate(
+                    champion = live.enemyJungler ?: live.enemies.getOrNull(1)?.champion,
+                    ourTeamSide = live.ourTeamSide,
+                    startSide = cur.enemyStartSide,
+                    gameTimeSec = nextTime
+                )
+            )
+        }
+    }
+
+    private fun detectTeamSideFromRiotId(
+        myRiotId: String,
+        blue: List<ScannedPlayer>,
+        red: List<ScannedPlayer>
+    ): TeamSide? {
+        val target = myRiotId.substringBefore('#').lowercase().replace(" ", "")
+        if (target.length < 2) return null
+        if (blue.any { it.riotId.substringBefore('#').lowercase().replace(" ", "").contains(target) }) {
+            return TeamSide.BLUE
+        }
+        if (red.any { it.riotId.substringBefore('#').lowercase().replace(" ", "").contains(target) }) {
+            return TeamSide.RED
+        }
+        return null
+    }
+
+    private fun slotsFromScanned(players: List<ScannedPlayer>): List<EnemySlot> {
+        val roles = EnemyRole.entries
+        val mapped = players.take(5).mapIndexed { index, p ->
+            val role = p.role
+            val cosmicSource = if (p.hasInspirationTree) {
+                CosmicSource.INSPIRATION_CANDIDATE
+            } else {
+                CosmicSource.NO_INSPIRATION
+            }
+            // JG & SUP with Inspiration tree almost always run Cosmic Insight; laners stay toggleable candidate
+            val defaultCosmicOn = p.hasInspirationTree && (p.hasSmite || role == EnemyRole.JG || role == EnemyRole.SUP)
+            EnemySlot(
+                role = role,
+                champion = p.champion,
+                riotId = p.riotId.takeIf { it.isNotBlank() },
+                hasFlashSpell = p.hasFlash,
+                hasCosmicInsight = defaultCosmicOn,
+                cosmicSource = cosmicSource
+            )
+        }
+        // Ensure Smite holder is placed in JG slot if not already at index 1
+        val smiteIdx = players.indexOfFirst { it.hasSmite }
+        if (smiteIdx in mapped.indices && smiteIdx != 1 && mapped.size == 5) {
+            val mutable = mapped.toMutableList()
+            val smiteSlot = mutable[smiteIdx]
+            mutable[smiteIdx] = mutable[1]
+            mutable[1] = smiteSlot
+            return mutable.mapIndexed { idx, slot -> slot.copy(role = roles[idx]) }
+        }
+        return if (mapped.size == 5) mapped else EnemyRole.entries.mapIndexed { idx, role ->
+            mapped.getOrNull(idx)?.copy(role = role) ?: EnemySlot(role = role)
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        alertController.release()
+    }
+}

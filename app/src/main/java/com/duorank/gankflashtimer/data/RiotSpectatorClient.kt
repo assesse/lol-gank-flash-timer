@@ -1,0 +1,234 @@
+package com.duorank.gankflashtimer.data
+
+import com.duorank.gankflashtimer.domain.Champion
+import com.duorank.gankflashtimer.domain.CosmicSource
+import com.duorank.gankflashtimer.domain.EnemyRole
+import com.duorank.gankflashtimer.domain.EnemySlot
+import com.duorank.gankflashtimer.domain.TeamSide
+import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+data class LiveMatchResult(
+    val ourTeamSide: TeamSide,
+    val enemies: List<EnemySlot>,
+    val gameLengthSec: Int,
+    val enemyJungler: Champion?
+)
+
+private data class RiotAccountDto(
+    @SerializedName("puuid") val puuid: String? = null,
+    @SerializedName("gameName") val gameName: String? = null,
+    @SerializedName("tagLine") val tagLine: String? = null
+)
+
+private data class SpectatorGameDto(
+    @SerializedName("gameLength") val gameLength: Int? = null,
+    @SerializedName("participants") val participants: List<SpectatorParticipantDto>? = null
+)
+
+private data class SpectatorParticipantDto(
+    @SerializedName("puuid") val puuid: String? = null,
+    @SerializedName("riotId") val riotId: String? = null,
+    @SerializedName("teamId") val teamId: Long? = null,
+    @SerializedName("spell1Id") val spell1Id: Long? = null,
+    @SerializedName("spell2Id") val spell2Id: Long? = null,
+    @SerializedName("championId") val championId: Long? = null,
+    @SerializedName("perks") val perks: SpectatorPerksDto? = null
+)
+
+private data class SpectatorPerksDto(
+    @SerializedName("perkIds") val perkIds: List<Long>? = null,
+    @SerializedName("perkStyle") val perkStyle: Long? = null,
+    @SerializedName("perkSubStyle") val perkSubStyle: Long? = null
+)
+
+class RiotSpectatorClient {
+    private val gson = Gson()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun verifyApiKey(riotApiKey: String, platform: String = "kr"): Result<String> = withContext(Dispatchers.IO) {
+        val cleanKey = riotApiKey.trim()
+        if (cleanKey.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Riot API 키를 입력하세요."))
+        }
+        val cleanPlatform = platform.trim().lowercase().ifEmpty { "kr" }
+        val req = Request.Builder()
+            .url("https://$cleanPlatform.api.riotgames.com/lol/status/v4/platform-data")
+            .header("X-Riot-Token", cleanKey)
+            .get()
+            .build()
+
+        runCatching {
+            client.newCall(req).execute().use { resp ->
+                when (resp.code) {
+                    200 -> "연결 성공 ($cleanPlatform 서버 정상)"
+                    401, 403 -> throw IllegalStateException("Riot API 키가 만료되었거나 유효하지 않습니다 (HTTP ${resp.code}).")
+                    429 -> throw IllegalStateException("Riot API 호출 한도 초과 (잠시 후 재시도).")
+                    else -> throw IllegalStateException("Riot 서버 응답 오류 (HTTP ${resp.code}).")
+                }
+            }
+        }
+    }
+
+    suspend fun fetchLiveMatch(
+        riotApiKey: String,
+        riotId: String,
+        platform: String = "kr",
+        champions: List<Champion>
+    ): Result<LiveMatchResult> = withContext(Dispatchers.IO) {
+        val cleanKey = riotApiKey.trim()
+        if (cleanKey.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Riot API 키가 없습니다."))
+        }
+        val (gameName, tagLine) = parseRiotId(riotId)
+            ?: return@withContext Result.failure(IllegalArgumentException("소환사명#태그 형식을 입력하세요 (예: 닉네임#KR1)."))
+
+        val cleanPlatform = platform.trim().lowercase().ifEmpty { "kr" }
+        val cluster = regionalClusterFor(cleanPlatform)
+
+        runCatching {
+            val encodedName = encodePathSegment(gameName)
+            val encodedTag = encodePathSegment(tagLine)
+            val acctUrl = "https://$cluster.api.riotgames.com/riot/account/v1/accounts/by-riot-id/$encodedName/$encodedTag"
+            val acctReq = Request.Builder()
+                .url(acctUrl)
+                .header("X-Riot-Token", cleanKey)
+                .get()
+                .build()
+
+            val puuid = client.newCall(acctReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                when (resp.code) {
+                    200 -> gson.fromJson(body, RiotAccountDto::class.java)?.puuid
+                        ?: throw IllegalStateException("PUUID를 찾을 수 없습니다.")
+                    401, 403 -> throw IllegalStateException("Riot API 키 만료/오류 (HTTP ${resp.code})")
+                    404 -> throw IllegalStateException("소환사 '$gameName#$tagLine'을(를) 찾을 수 없습니다.")
+                    429 -> throw IllegalStateException("Riot API 요청 한도 초과 (429)")
+                    else -> throw IllegalStateException("계정 조회 실패 (HTTP ${resp.code})")
+                }
+            }
+
+            val specUrl = "https://$cleanPlatform.api.riotgames.com/lol/spectator/v5/active-games/by-summoner/$puuid"
+            val specReq = Request.Builder()
+                .url(specUrl)
+                .header("X-Riot-Token", cleanKey)
+                .get()
+                .build()
+
+            client.newCall(specReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                when (resp.code) {
+                    200 -> parseSpectatorJson(body, puuid, champions)
+                    401, 403 -> throw IllegalStateException("Riot API 키 만료/오류 (HTTP ${resp.code})")
+                    404 -> throw IllegalStateException("현재 진행 중인 게임이 없습니다 (로딩 진입 후 재시도).")
+                    429 -> throw IllegalStateException("Riot API 요청 한도 초과 (429)")
+                    else -> throw IllegalStateException("실시간 게임 조회 실패 (HTTP ${resp.code})")
+                }
+            }
+        }
+    }
+
+    internal fun parseSpectatorJson(
+        rawJson: String,
+        targetPuuid: String,
+        champions: List<Champion>
+    ): LiveMatchResult {
+        val dto = gson.fromJson(rawJson, SpectatorGameDto::class.java)
+            ?: throw IllegalStateException("실시간 게임 데이터 파싱 실패")
+        val participants = dto.participants.orEmpty()
+        if (participants.isEmpty()) {
+            throw IllegalStateException("참가자 목록이 비어 있습니다.")
+        }
+
+        val myParticipant = participants.firstOrNull { it.puuid == targetPuuid } ?: participants.first()
+        val myTeamId = myParticipant.teamId ?: 100L
+        val ourTeamSide = if (myTeamId == 200L) TeamSide.RED else TeamSide.BLUE
+
+        val champByKey = champions.associateBy { it.key }
+        val enemyParticipants = participants.filter { (it.teamId ?: 100L) != myTeamId }
+        val roles = EnemyRole.entries
+
+        // Keep API order first, and identify jungler by Smite (spellId == 11)
+        val rawSlots = enemyParticipants.take(5).mapIndexed { index, p ->
+            val champ = p.championId?.toInt()?.let { champByKey[it] }
+            val hasFlash = p.spell1Id == FLASH_SPELL_ID || p.spell2Id == FLASH_SPELL_ID
+            val hasSmite = p.spell1Id == SMITE_SPELL_ID || p.spell2Id == SMITE_SPELL_ID
+            val hasCosmic = p.perks?.perkIds?.contains(COSMIC_INSIGHT_PERK_ID) == true
+            val role = roles.getOrElse(index) { EnemyRole.SUP }
+            Triple(
+                hasSmite,
+                EnemySlot(
+                    role = role,
+                    champion = champ,
+                    riotId = p.riotId?.takeIf { it.isNotBlank() },
+                    hasFlashSpell = hasFlash,
+                    hasCosmicInsight = hasCosmic,
+                    cosmicSource = CosmicSource.RIOT_CONFIRMED
+                ),
+                champ
+            )
+        }
+
+        val smiteIndex = rawSlots.indexOfFirst { it.first }
+        val orderedEnemies = if (smiteIndex in rawSlots.indices && smiteIndex != 1 && rawSlots.size == 5) {
+            // Ensure the Smite holder sits in JG slot (index 1) for intuitive layout
+            val mutable = rawSlots.map { it.second }.toMutableList()
+            val jgItem = mutable[smiteIndex]
+            val slot1Item = mutable[1]
+            mutable[1] = jgItem.copy(role = EnemyRole.JG)
+            mutable[smiteIndex] = slot1Item.copy(role = roles[smiteIndex])
+            mutable.mapIndexed { idx, slot -> slot.copy(role = roles[idx]) }
+        } else {
+            rawSlots.map { it.second }
+        }
+
+        val enemyJungler = orderedEnemies.getOrNull(1)?.champion ?: rawSlots.firstOrNull { it.first }?.third
+
+        return LiveMatchResult(
+            ourTeamSide = ourTeamSide,
+            enemies = orderedEnemies,
+            gameLengthSec = (dto.gameLength ?: 0).coerceAtLeast(0),
+            enemyJungler = enemyJungler
+        )
+    }
+
+    internal fun parseRiotId(input: String): Pair<String, String>? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return null
+        return if ('#' in trimmed) {
+            val parts = trimmed.split('#', limit = 2)
+            val name = parts[0].trim()
+            val tag = parts[1].trim().ifEmpty { "KR1" }
+            if (name.isEmpty()) null else name to tag
+        } else {
+            trimmed to "KR1"
+        }
+    }
+
+    private fun encodePathSegment(segment: String): String {
+        return URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+    }
+
+    private fun regionalClusterFor(platform: String): String = when (platform) {
+        "kr", "jp1" -> "asia"
+        "na1", "br1", "la1", "la2" -> "americas"
+        "euw1", "eun1", "tr1", "ru" -> "europe"
+        "oc1", "sg2", "tw2", "vn2" -> "sea"
+        else -> "asia"
+    }
+
+    companion object {
+        const val FLASH_SPELL_ID = 4L
+        const val SMITE_SPELL_ID = 11L
+        const val COSMIC_INSIGHT_PERK_ID = 8347L
+    }
+}

@@ -1,0 +1,193 @@
+package com.duorank.gankflashtimer
+
+import com.duorank.gankflashtimer.data.ChampionRepository
+import com.duorank.gankflashtimer.data.GeminiVisionClient
+import com.duorank.gankflashtimer.data.RiotSpectatorClient
+import com.duorank.gankflashtimer.data.SettingsStore
+import com.duorank.gankflashtimer.domain.Champion
+import com.duorank.gankflashtimer.domain.CosmicSource
+import com.duorank.gankflashtimer.domain.EnemyRole
+import com.duorank.gankflashtimer.domain.EnemyStartSide
+import com.duorank.gankflashtimer.domain.FlashCalculator
+import com.duorank.gankflashtimer.domain.GankAlertLevel
+import com.duorank.gankflashtimer.domain.JungleDatabase
+import com.duorank.gankflashtimer.domain.JungleTrackerEngine
+import com.duorank.gankflashtimer.domain.KoreanSearch
+import com.duorank.gankflashtimer.domain.TeamSide
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class DomainVerificationTest {
+
+    private fun loadBundledChampions(): List<Champion> {
+        val candidates = listOf(
+            File("src/main/assets/champions.json"),
+            File("app/src/main/assets/champions.json")
+        )
+        val file = candidates.firstOrNull { it.exists() }
+            ?: error("champions.json not found from cwd=${File(".").absolutePath}")
+        return ChampionRepository.parseChampionsJson(file.readText(Charsets.UTF_8))
+    }
+
+    @Test
+    fun flashCooldownCalculationsAreExact() {
+        assertEquals(300, FlashCalculator.effectiveFlashCooldownSec(false, false))
+        assertEquals(254, FlashCalculator.effectiveFlashCooldownSec(true, false))
+        assertEquals(273, FlashCalculator.effectiveFlashCooldownSec(false, true))
+        assertEquals(234, FlashCalculator.effectiveFlashCooldownSec(true, true))
+
+        // Mid-countdown toggle & -10s adjustment test
+        val castAt = 10_000L
+        val now = 70_000L // 60s elapsed
+        assertEquals(240, FlashCalculator.remainingFlashSec(castAt, now, false, false))
+        // User toggles Cosmic Insight ON mid-countdown -> total becomes 254s, remaining drops from 240 to 194
+        assertEquals(194, FlashCalculator.remainingFlashSec(castAt, now, true, false))
+        // User taps -10s late correction -> castAt shifts -10s (70s elapsed) -> 184s left
+        assertEquals(184, FlashCalculator.remainingFlashSec(castAt - 10_000L, now, true, false))
+    }
+
+    @Test
+    fun allBundledChampionsParseWithoutBomAndResolveProfiles() {
+        val champs = loadBundledChampions()
+        assertTrue("Expected at least 172 champions, found ${champs.size}", champs.size >= 172)
+
+        val zaahen = champs.firstOrNull { it.id == "Zaahen" }
+        val mordekaiser = champs.firstOrNull { it.id == "Mordekaiser" }
+        val leeSin = champs.firstOrNull { it.id == "LeeSin" }
+        val karthus = champs.firstOrNull { it.id == "Karthus" }
+
+        assertNotNull(zaahen)
+        assertNotNull(mordekaiser)
+        assertNotNull(leeSin)
+        assertNotNull(karthus)
+
+        // Choseong & Korean name search
+        assertTrue(KoreanSearch.matches(zaahen!!, "ㅈㅎ"))
+        assertTrue(KoreanSearch.matches(zaahen, "자헨"))
+        assertTrue(KoreanSearch.matches(leeSin!!, "ㄹㅅ"))
+        assertTrue(KoreanSearch.matches(karthus!!, "ㅋㅅㅅ"))
+        assertTrue(KoreanSearch.matches(mordekaiser!!, "ㅁㄷ"))
+
+        // Every single champion resolves a valid 2026 JungleProfile
+        champs.forEach { champ ->
+            val p = JungleDatabase.getProfile(champ)
+            assertTrue(p.fullClearFinishSec in 140..190)
+            assertTrue(p.firstFullGankWindow.first > p.fullClearFinishSec)
+        }
+    }
+
+    @Test
+    fun jungleTracker2026SeasonWindowsAndTeamCoordinates() {
+        val champs = loadBundledChampions()
+        val leeSin = champs.first { it.id == "LeeSin" }
+        val karthus = champs.first { it.id == "Karthus" }
+        val zaahen = champs.first { it.id == "Zaahen" }
+        val shaco = champs.first { it.id == "Shaco" }
+
+        // 0:40 -> waiting for 0:55 camp spawn
+        val preSpawn = JungleTrackerEngine.evaluate(zaahen, TeamSide.BLUE, EnemyStartSide.UNKNOWN, 40)
+        assertEquals(GankAlertLevel.SAFE, preSpawn.alertLevel)
+
+        // Shaco Lv2 cheese at 1:40 (100s) triggers DANGER on Bot
+        val shacoLv2 = JungleTrackerEngine.evaluate(shaco, TeamSide.BLUE, EnemyStartSide.UNKNOWN, 100)
+        assertEquals(GankAlertLevel.DANGER, shacoLv2.alertLevel)
+
+        // Lee Sin 3-camp Bot gank at 2:15 (135s) when starting Bot or Unknown
+        val lee3Camp = JungleTrackerEngine.evaluate(leeSin, TeamSide.BLUE, EnemyStartSide.UNKNOWN, 135)
+        assertEquals(GankAlertLevel.DANGER, lee3Camp.alertLevel)
+
+        // Karthus hyper-clear finishes ~2:26 (146s), threatens Bot at 2:36 (156s)
+        val karthusGank = JungleTrackerEngine.evaluate(karthus, TeamSide.BLUE, EnemyStartSide.TOP_SIDE, 156)
+        assertEquals(GankAlertLevel.DANGER, karthusGank.alertLevel)
+
+        // Zaahen Bot-side start (Bot->Top) clears away from Bot at 2:55 (175s) -> SAFE at Bot
+        val zaahenBotStart = JungleTrackerEngine.evaluate(zaahen, TeamSide.BLUE, EnemyStartSide.BOT_SIDE, 175)
+        assertEquals(GankAlertLevel.SAFE, zaahenBotStart.alertLevel)
+
+        // Blue vs Red team enemy jungle nodes sit on opposite halves of the map
+        assertNotEquals(
+            JungleTrackerEngine.enemyTopStartNode(TeamSide.BLUE),
+            JungleTrackerEngine.enemyTopStartNode(TeamSide.RED)
+        )
+    }
+
+    @Test
+    fun riotSpectatorParserExtractsCosmicInsight8347AndSmite() {
+        val champs = loadBundledChampions()
+        val sampleJson = """
+            {
+              "gameLength": 120,
+              "participants": [
+                {"puuid":"me-puuid","riotId":"MyDuo#KR1","teamId":100,"spell1Id":4,"spell2Id":7,"championId":222,"perks":{"perkIds":[8008,8347],"perkStyle":8000,"perkSubStyle":8300}},
+                {"puuid":"e1","riotId":"EnemyTop#KR1","teamId":200,"spell1Id":4,"spell2Id":12,"championId":82,"perks":{"perkIds":[8010,8444],"perkStyle":8000,"perkSubStyle":8400}},
+                {"puuid":"e2","riotId":"EnemyMid#KR1","teamId":200,"spell1Id":4,"spell2Id":14,"championId":103,"perks":{"perkIds":[8112,8226],"perkStyle":8100,"perkSubStyle":8200}},
+                {"puuid":"e3","riotId":"EnemyJg#KR1","teamId":200,"spell1Id":11,"spell2Id":4,"championId":904,"perks":{"perkIds":[8010,8347],"perkStyle":8000,"perkSubStyle":8300}},
+                {"puuid":"e4","riotId":"EnemyBot#KR1","teamId":200,"spell1Id":4,"spell2Id":21,"championId":51,"perks":{"perkIds":[8021,8347],"perkStyle":8000,"perkSubStyle":8300}},
+                {"puuid":"e5","riotId":"EnemySup#KR1","teamId":200,"spell1Id":14,"spell2Id":3,"championId":412,"perks":{"perkIds":[8439,8347],"perkStyle":8400,"perkSubStyle":8300}}
+              ]
+            }
+        """.trimIndent()
+
+        val client = RiotSpectatorClient()
+        val parsed = client.parseSpectatorJson(sampleJson, "me-puuid", champs)
+
+        assertEquals(TeamSide.BLUE, parsed.ourTeamSide)
+        assertEquals(5, parsed.enemies.size)
+        // Smite holder (Zaahen, championId 904) gets placed into JG slot
+        assertEquals("Zaahen", parsed.enemies.first { it.role == EnemyRole.JG }.champion?.id)
+        assertEquals("Zaahen", parsed.enemyJungler?.id)
+
+        // Cosmic Insight 8347 accuracy
+        val top = parsed.enemies.first { it.role == EnemyRole.TOP }
+        val jg = parsed.enemies.first { it.role == EnemyRole.JG }
+        val sup = parsed.enemies.first { it.role == EnemyRole.SUP }
+
+        assertFalse(top.hasCosmicInsight)
+        assertEquals(CosmicSource.RIOT_CONFIRMED, top.cosmicSource)
+        assertTrue(jg.hasCosmicInsight)
+        assertTrue(jg.hasFlashSpell)
+        assertFalse(sup.hasFlashSpell) // Ignite + Exhaust (no Flash)
+        assertTrue(sup.hasCosmicInsight)
+    }
+
+    @Test
+    fun geminiLoadingParserMapsChampionsAndInspirationTree() {
+        val champs = loadBundledChampions()
+        val json = """
+            ```json
+            {
+              "blueTeam": [
+                {"role":"TOP","championName":"아트록스","riotId":"Ally1#KR1","hasFlash":true,"hasSmite":false,"hasInspirationTree":false},
+                {"role":"JG","championName":"리 신","riotId":"Ally2#KR1","hasFlash":true,"hasSmite":true,"hasInspirationTree":true},
+                {"role":"MID","championName":"아리","riotId":"Ally3#KR1","hasFlash":true,"hasSmite":false,"hasInspirationTree":false},
+                {"role":"BOT","championName":"유나라","riotId":"Ally4#KR1","hasFlash":true,"hasSmite":false,"hasInspirationTree":false},
+                {"role":"SUP","championName":"쓰레쉬","riotId":"Ally5#KR1","hasFlash":true,"hasSmite":false,"hasInspirationTree":true}
+              ],
+              "redTeam": [
+                {"role":"TOP","championName":"모데카이저","riotId":"Red1#KR1","hasFlash":true,"hasSmite":false,"hasInspirationTree":false},
+                {"role":"JG","championName":"자헨","riotId":"Red2#KR1","hasFlash":true,"hasSmite":true,"hasInspirationTree":true},
+                {"role":"MID","championName":"빅토르","riotId":"Red3#KR1","hasFlash":true,"hasSmite":false,"hasInspirationTree":false},
+                {"role":"BOT","championName":"카이사","riotId":"Red4#KR1","hasFlash":true,"hasSmite":false,"hasInspirationTree":true},
+                {"role":"SUP","championName":"샤코","riotId":"Red5#KR1","hasFlash":false,"hasSmite":false,"hasInspirationTree":false}
+              ]
+            }
+            ```
+        """.trimIndent()
+
+        val client = GeminiVisionClient()
+        val result = client.parseLoadingJson(json, "gemini-3.8-flash", champs)
+
+        assertEquals("Yunara", result.blueTeam[3].champion?.id)
+        assertEquals("Zaahen", result.redTeam[1].champion?.id)
+        assertTrue(result.redTeam[1].hasSmite)
+        assertTrue(result.redTeam[1].hasInspirationTree)
+        assertFalse(result.redTeam[0].hasInspirationTree)
+        assertFalse(result.redTeam[4].hasFlash)
+        assertEquals("", SettingsStore.DEFAULT_RIOT_API_KEY)
+    }
+}

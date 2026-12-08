@@ -1,0 +1,4 @@
+-keepattributes Signature
+-keepattributes *Annotation*
+-keep class com.duorank.gankflashtimer.data.** { *; }
+-keep class com.duorank.gankflashtimer.domain.** { *; }
