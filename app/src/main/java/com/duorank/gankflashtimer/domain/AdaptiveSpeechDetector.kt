@@ -90,9 +90,10 @@ class AdaptiveSpeechDetector(
         if (!reachedEnd) return null
 
         val valid = activeSpeechFrames >= MIN_ACTIVE_SPEECH_FRAMES
-        lastDropWasTooShort = !valid
-        val out = if (valid) {
-            val arr = ShortArray(capturedSamples.size) { capturedSamples[it] }
+        val arr = if (valid) ShortArray(capturedSamples.size) { capturedSamples[it] } else null
+        val qualityPassed = arr != null && passesPostCaptureQualityGate(arr, noiseFloorRms)
+        lastDropWasTooShort = !(valid && qualityPassed)
+        val out = if (arr != null && qualityPassed) {
             val durationMs = (arr.size * 1000L) / sampleRate
             CompletedUtterance(pcmSamples = arr, durationMs = durationMs)
         } else {
@@ -101,6 +102,40 @@ class AdaptiveSpeechDetector(
 
         reset()
         return out
+    }
+
+    private fun passesPostCaptureQualityGate(samples: ShortArray, noiseFloorRms: Double): Boolean {
+        if (samples.size < frameSize * MIN_LOUD_FRAMES) return false
+        val clipRms = computeRms(samples)
+        if (clipRms < MIN_CLIP_RMS) return false
+
+        val loudFrameThreshold = maxOf(MIN_LOUD_FRAME_RMS, noiseFloorRms * LOUD_FRAME_NOISE_MULT)
+        var loudFrames = 0
+        var loudZcrSum = 0.0
+        var pos = 0
+        while (pos + frameSize <= samples.size) {
+            var sumSq = 0.0
+            var zc = 0
+            var prev = samples[pos]
+            for (k in 0 until frameSize) {
+                val s = samples[pos + k]
+                val d = s.toDouble()
+                sumSq += d * d
+                if (k > 0 && ((s >= 0) != (prev >= 0))) {
+                    zc++
+                }
+                prev = s
+            }
+            val fRms = sqrt(sumSq / frameSize)
+            if (fRms >= loudFrameThreshold) {
+                loudFrames++
+                loudZcrSum += zc.toDouble() / frameSize.toDouble()
+            }
+            pos += frameSize
+        }
+        if (loudFrames < MIN_LOUD_FRAMES) return false
+        val avgLoudZcr = loudZcrSum / loudFrames.toDouble()
+        return avgLoudZcr >= MIN_LOUD_ZCR
     }
 
     private fun pushPreRoll(frame: ShortArray) {
@@ -129,9 +164,15 @@ class AdaptiveSpeechDetector(
         private const val MAX_CAPTURE_FRAMES = 200 // 4.0 s max single command clip
         private const val MIN_ACTIVE_SPEECH_FRAMES = 11 // 220 ms active speech minimum (captures quick "정글 노플", filters brief noise)
 
-        private const val MIN_ONSET_RMS = 850.0
-        private const val MIN_SUSTAIN_RMS = 340.0
+        private const val MIN_ONSET_RMS = 1150.0
+        private const val MIN_SUSTAIN_RMS = 600.0
         private const val ONSET_MULTIPLIER = 2.45
-        private const val SUSTAIN_MULTIPLIER = 1.35
+        private const val SUSTAIN_MULTIPLIER = 1.55
+
+        private const val MIN_CLIP_RMS = 850.0
+        private const val MIN_LOUD_FRAME_RMS = 1100.0
+        private const val LOUD_FRAME_NOISE_MULT = 1.9
+        private const val MIN_LOUD_FRAMES = 8
+        private const val MIN_LOUD_ZCR = 0.045
     }
 }

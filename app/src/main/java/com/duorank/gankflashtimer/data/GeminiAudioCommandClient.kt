@@ -48,6 +48,8 @@ private data class AudioGenPart(
 )
 
 private data class AudioCommandJson(
+    @SerializedName("speech") val speech: Boolean? = null,
+    @SerializedName("text") val text: String? = null,
     @SerializedName("heard") val heard: String? = null,
     @SerializedName("commands") val commands: List<AudioCommandItemJson>? = null
 )
@@ -140,46 +142,14 @@ class GeminiAudioCommandClient {
         enemies: List<EnemySlot>,
         includeThinkingConfig: Boolean = true
     ): Result<AudioCommandResult> {
-        val enemyLineupDesc = enemies.joinToString(", ") { slot ->
-            val champName = slot.champion?.nameKo ?: "미지정"
-            "${slot.role.label}(${slot.role.spokenKo}): $champName"
-        }
-
         val prompt = """
-            You are listening to a League of Legends player speaking in a noisy Korean PC bang.
-            Ignore background music, keyboard clicks, and ambient chatter.
-            Current enemy lineup -> $enemyLineupDesc
-
-            Listen for Korean summoner spell / ultimate / boots / neutral objective callouts:
-            - FLASH_DOWN: "노플", "노풀", "플 빠짐", "점멸 빠짐", "플 씀", e.g. "정글 노플", "상대 미드 정글 노플", "이즈 노플", "원딜 서폿 노플"
-            - FLASH_UP: "온플", "플 있음", "플 취소"
-            - ULT_DOWN: "노궁", "궁 없어", "궁 빠짐", "궁 씀", e.g. "정글 노궁", "말파 궁 없어", "원딜 노플 노궁", "정글 노플 미드 노궁"
-            - ULT_UP: "온궁", "궁 있음", "궁 취소"
-            - LUCIDITY_ON: "쿨감신"
-            - OBJ_DRAGON_ALLY: Ally confirmed Dragon/Elder kill or confirmed ally Dragon stack count, e.g. "우리 용 먹었네", "우리 1용이네", "우리 2용", "우리 장로 잡았어" (optional "count": 1..4)
-            - OBJ_DRAGON_ENEMY: Enemy confirmed Dragon/Elder kill or stolen Dragon or confirmed enemy stack count, e.g. "상대 용 먹었네", "상대 2용 먹었어", "용 뺏겼네", "상대 영혼 먹었네" (optional "count": 1..4)
-            - OBJ_DRAGON_CANCEL: "용 취소", "드래곤 취소", "장로 취소"
-            - OBJ_BARON_ALLY: Ally confirmed Baron kill, e.g. "우리 바론 먹었네", "바론 잡았어"
-            - OBJ_BARON_ENEMY: Enemy confirmed Baron kill, e.g. "상대 바론 먹었네", "바론 뺏겼네"
-            - OBJ_BARON_CANCEL: "바론 취소"
-
-            CRITICAL ANTI-SPECULATION RULE FOR OBJECTIVES:
-            Return "commands": [] (EMPTY!) if the Dragon/Baron speech is uncertain, speculative, a question, or future/ongoing intent rather than a CONFIRMED kill:
-            - Speculative (MUST return []): "상대 용 먹은거 같은데", "용 먹은 것 같아", "바론 먹었을 수도", "아마 용 먹었을듯", "먹은듯"
-            - Questions (MUST return []): "용 먹었나?", "상대 몇용이지?", "용 언제 나와?"
-            - Planning / conditional / in-progress (MUST return []): "상대 3용이라 막아야 돼", "용 치자", "바론 먹는 중", "용 준비하자"
-
-            STRICT PRECISION RULE (NEVER GUESS OR HALLUCINATE):
-            Transcribe literally what the user actually spoke into "heard".
-            NEVER invent "노플" or emit FLASH_DOWN / ULT_DOWN unless the speaker explicitly pronounced an explicit Flash/Ult-down callout ("노플", "노풀", "플 빠짐/없음/씀", "점멸 빠짐/없음/씀", "노궁", "궁 없어/빠짐/씀").
-            You MUST return "commands": [] for ordinary game chatter, conditional statements, questions, speculation, or unclear noise, such as:
-            "정글 온다", "원딜 잡아", "미드 오픈", "탑 딜 높음", "원딜 점멸 조심", "정글 플 있나?", "원딜 플 빠진거 같은데", "아 까비", or background chatter -> {"heard":"","commands":[]}.
-
-            Note Korean short/slang names: 탑=TOP, 정글=JG, 미드=MID, 원딜/바텀/봇=BOT, 서폿=SUP, 이즈=이즈리얼, 모데=모데카이저, 말파=말파이트, 자헨=Zaahen, 리신=리 신, 쓰레시=쓰레쉬, 케틀=케이틀린, 미포=미스 포츈, 블츠=블리츠크랭크.
-            If there is NO explicit confirmed command (just normal game talk, speculation, or noise), return "commands": [].
-
-            Return strictly valid JSON:
-            {"heard":"transcribed Korean phrase","commands":[{"role":"TOP|JG|MID|BOT|SUP|OBJECTIVE","action":"FLASH_DOWN|FLASH_UP|ULT_DOWN|ULT_UP|LUCIDITY_ON|OBJ_DRAGON_ALLY|OBJ_DRAGON_ENEMY|OBJ_DRAGON_CANCEL|OBJ_BARON_ALLY|OBJ_BARON_ENEMY|OBJ_BARON_CANCEL","count":null}]}
+            You are a strict, literal Korean speech-to-text transcriber.
+            Transcribe ONLY clear, intelligible Korean human speech spoken to the microphone.
+            Do NOT guess, hallucinate, or invent words from keyboard clicks, mouse clicks, desk thumps, chimes, notification beeps, vibration buzz, game sound effects, music, or faint/unintelligible noise.
+            If there is NO clear intelligible Korean speech, return strictly:
+            {"speech":false,"text":""}
+            Otherwise return strictly:
+            {"speech":true,"text":"exact literal Korean words spoken"}
         """.trimIndent()
 
         val generationConfig = mutableMapOf<String, Any>(
@@ -248,7 +218,7 @@ class GeminiAudioCommandClient {
             val a = abs(s.toInt())
             if (a > maxAbs) maxAbs = a
         }
-        if (maxAbs !in 450..20000) return pcmSamples
+        if (maxAbs !in 1200..20000) return pcmSamples
         val gain = (22000.0 / maxAbs.toDouble()).coerceAtMost(6.0)
         return ShortArray(pcmSamples.size) { i ->
             (pcmSamples[i].toDouble() * gain).roundToInt()
@@ -294,8 +264,17 @@ class GeminiAudioCommandClient {
                 )
             }
 
-        val heard = parsed.heard.orEmpty().trim()
-        val directCommands = parsed.commands.orEmpty().mapNotNull { item ->
+        if (parsed.speech == false) {
+            return AudioCommandResult(
+                heardText = "",
+                commands = emptyList(),
+                modelUsed = modelUsed
+            )
+        }
+
+        val heard = (parsed.text ?: parsed.heard).orEmpty().trim()
+        val rawCommandItems = parsed.commands.orEmpty()
+        val directCommands = rawCommandItems.mapNotNull { item ->
             val action = when (item.action?.uppercase()?.trim()) {
                 "FLASH_DOWN", "NO_FLASH", "FLASH_USED", "FLASH" -> VoiceAction.FLASH_DOWN
                 "FLASH_UP", "FLASH_CANCEL", "CANCEL" -> VoiceAction.FLASH_UP
@@ -343,7 +322,7 @@ class GeminiAudioCommandClient {
 
         val finalCommands = if (directCommands.isNotEmpty()) {
             directCommands
-        } else if (heard.isNotBlank()) {
+        } else if (rawCommandItems.isEmpty() && heard.isNotBlank()) {
             VoiceCommandParser.parse(listOf(heard), enemies)
         } else {
             emptyList()

@@ -26,6 +26,7 @@ import com.duorank.gankflashtimer.domain.VoiceTone
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -55,7 +56,12 @@ class AlertController(context: Context) {
     }
 
     private var activeMediaPlayer: MediaPlayer? = null
+    private var activePlayerReleased: AtomicBoolean? = null
     private val playerLock = Any()
+
+    private val outputLock = Any()
+    private var activeOutputCount = 0
+    private val ttsMuted = AtomicBoolean(false)
 
     @Volatile
     private var ttsReady = false
@@ -91,16 +97,22 @@ class AlertController(context: Context) {
                     )
                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
-                            notifySpeaking(true)
+                            if (ttsMuted.compareAndSet(false, true)) {
+                                beginOutputMute()
+                            }
                         }
 
                         override fun onDone(utteranceId: String?) {
-                            mainHandler.postDelayed({ notifySpeaking(false) }, 300L)
+                            if (ttsMuted.compareAndSet(true, false)) {
+                                endOutputMuteDelayed(350L)
+                            }
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
-                            notifySpeaking(false)
+                            if (ttsMuted.compareAndSet(true, false)) {
+                                endOutputMuteDelayed(0L)
+                            }
                         }
                     })
                     ttsReady = (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED)
@@ -112,6 +124,33 @@ class AlertController(context: Context) {
     private fun notifySpeaking(speaking: Boolean) {
         isTtsSpeaking = speaking
         mainHandler.post { onSpeakingStateChanged?.invoke(speaking) }
+    }
+
+    private fun beginOutputMute() {
+        val becameActive = synchronized(outputLock) {
+            activeOutputCount++
+            activeOutputCount == 1
+        }
+        if (becameActive) {
+            notifySpeaking(true)
+        }
+    }
+
+    private fun endOutputMuteDelayed(tailMs: Long = 450L) {
+        val release = {
+            val becameIdle = synchronized(outputLock) {
+                activeOutputCount = (activeOutputCount - 1).coerceAtLeast(0)
+                activeOutputCount == 0
+            }
+            if (becameIdle) {
+                notifySpeaking(false)
+            }
+        }
+        if (tailMs <= 0L) {
+            release()
+        } else {
+            mainHandler.postDelayed(release, tailMs)
+        }
     }
 
     fun isMediaVolumeAudible(): Boolean {
@@ -222,30 +261,54 @@ class AlertController(context: Context) {
     }
 
     private fun startManagedPlayer(mp: MediaPlayer) {
+        val released = AtomicBoolean(false)
+        var staleReleased: AtomicBoolean? = null
         synchronized(playerLock) {
             runCatching {
                 activeMediaPlayer?.stop()
                 activeMediaPlayer?.release()
             }
+            staleReleased = activePlayerReleased
             activeMediaPlayer = mp
+            activePlayerReleased = released
+        }
+        if (staleReleased?.compareAndSet(false, true) == true) {
+            endOutputMuteDelayed(0L)
         }
         mp.setOnCompletionListener { player ->
             synchronized(playerLock) {
-                if (activeMediaPlayer === player) activeMediaPlayer = null
+                if (activeMediaPlayer === player) {
+                    activeMediaPlayer = null
+                    activePlayerReleased = null
+                }
             }
             runCatching { player.release() }
-            mainHandler.postDelayed({ notifySpeaking(false) }, 300L)
+            if (released.compareAndSet(false, true)) {
+                endOutputMuteDelayed(400L)
+            }
         }
         mp.setOnErrorListener { player, _, _ ->
             synchronized(playerLock) {
-                if (activeMediaPlayer === player) activeMediaPlayer = null
+                if (activeMediaPlayer === player) {
+                    activeMediaPlayer = null
+                    activePlayerReleased = null
+                }
             }
             runCatching { player.release() }
-            notifySpeaking(false)
+            if (released.compareAndSet(false, true)) {
+                endOutputMuteDelayed(0L)
+            }
             true
         }
-        notifySpeaking(true)
-        mp.start()
+        beginOutputMute()
+        try {
+            mp.start()
+        } catch (t: Throwable) {
+            if (released.compareAndSet(false, true)) {
+                endOutputMuteDelayed(0L)
+            }
+            throw t
+        }
     }
 
     private fun speakFallbackTts(text: String) {
@@ -406,45 +469,50 @@ class AlertController(context: Context) {
 
     private fun playNotesAsync(notes: List<NoteSpec>) {
         if (executor.isShutdown) return
+        beginOutputMute()
         executor.execute {
-            runCatching {
-                val samples = generatePcmSamples(notes, SAMPLE_RATE)
-                if (samples.isEmpty()) return@execute
+            try {
+                runCatching {
+                    val samples = generatePcmSamples(notes, SAMPLE_RATE)
+                    if (samples.isEmpty()) return@runCatching
 
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
 
-                val format = AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(SAMPLE_RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
+                    val format = AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
 
-                val byteCount = samples.size * 2
-                val minBuf = AudioTrack.getMinBufferSize(
-                    SAMPLE_RATE,
-                    AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                ).coerceAtLeast(byteCount)
+                    val byteCount = samples.size * 2
+                    val minBuf = AudioTrack.getMinBufferSize(
+                        SAMPLE_RATE,
+                        AudioFormat.CHANNEL_OUT_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT
+                    ).coerceAtLeast(byteCount)
 
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(attrs)
-                    .setAudioFormat(format)
-                    .setBufferSizeInBytes(minBuf)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .build()
+                    val track = AudioTrack.Builder()
+                        .setAudioAttributes(attrs)
+                        .setAudioFormat(format)
+                        .setBufferSizeInBytes(minBuf)
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .build()
 
-                try {
-                    track.write(samples, 0, samples.size)
-                    track.play()
-                    val totalMs = (samples.size * 1000L) / SAMPLE_RATE + 40L
-                    Thread.sleep(totalMs)
-                } finally {
-                    runCatching { track.stop() }
-                    track.release()
+                    try {
+                        track.write(samples, 0, samples.size)
+                        track.play()
+                        val totalMs = (samples.size * 1000L) / SAMPLE_RATE + 40L
+                        Thread.sleep(totalMs)
+                    } finally {
+                        runCatching { track.stop() }
+                        track.release()
+                    }
                 }
+            } finally {
+                endOutputMuteDelayed(450L)
             }
         }
     }
@@ -452,17 +520,23 @@ class AlertController(context: Context) {
     private fun vibratePattern(pattern: LongArray) {
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
-        runCatching {
-            val effect = VibrationEffect.createWaveform(pattern, -1)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val attrs = VibrationAttributes.Builder()
-                    .setUsage(VibrationAttributes.USAGE_ALARM)
-                    .build()
-                vib.vibrate(effect, attrs)
-            } else {
-                @Suppress("DEPRECATION")
-                vib.vibrate(effect)
+        val totalMs = pattern.sum().coerceAtLeast(50L)
+        beginOutputMute()
+        try {
+            runCatching {
+                val effect = VibrationEffect.createWaveform(pattern, -1)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val attrs = VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_ALARM)
+                        .build()
+                    vib.vibrate(effect, attrs)
+                } else {
+                    @Suppress("DEPRECATION")
+                    vib.vibrate(effect)
+                }
             }
+        } finally {
+            endOutputMuteDelayed(totalMs + 450L)
         }
     }
 

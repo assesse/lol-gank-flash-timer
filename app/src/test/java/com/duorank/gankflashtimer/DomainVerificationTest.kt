@@ -905,4 +905,72 @@ class DomainVerificationTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun blindSttJsonParsingAndNoiseVibrationGateRejectRealFalsePositives() {
+        val champs = loadBundledChampions()
+        fun slot(role: EnemyRole, id: String) = EnemySlot(role = role, champion = champs.first { it.id == id })
+        val enemies = listOf(
+            slot(EnemyRole.TOP, "Sion"),
+            slot(EnemyRole.JG, "LeeSin"),
+            slot(EnemyRole.MID, "Ahri"),
+            slot(EnemyRole.BOT, "Lucian"),
+            slot(EnemyRole.SUP, "Leona")
+        )
+        val audioClient = GeminiAudioCommandClient()
+
+        // 1. Blind STT format: non-speech returns empty cleanly
+        val noSpeech = audioClient.parseAudioCommandJson("""{"speech":false,"text":""}""", enemies)
+        assertTrue(noSpeech.commands.isEmpty())
+        assertEquals("", noSpeech.heardText)
+
+        // 2. Blind STT valid Korean transcriptions parse cleanly via VoiceCommandParser
+        val jgCall = audioClient.parseAudioCommandJson("""{"speech":true,"text":"정글 노플"}""", enemies)
+        assertEquals(listOf(EnemyRole.JG to VoiceAction.FLASH_DOWN), jgCall.commands.map { it.role to it.action })
+
+        val leonaCall = audioClient.parseAudioCommandJson("""{"speech":true,"text":"레오나 노플"}""", enemies)
+        assertEquals(listOf(EnemyRole.SUP to VoiceAction.FLASH_DOWN), leonaCall.commands.map { it.role to it.action })
+
+        val lucianCall = audioClient.parseAudioCommandJson("""{"speech":true,"text":"루시 노플"}""", enemies)
+        assertEquals(listOf(EnemyRole.BOT to VoiceAction.FLASH_DOWN), lucianCall.commands.map { it.role to it.action })
+
+        // 3. Real ignored phrases from user's 103-clip audit must NEVER fire Flash/Ult/Objective commands
+        val realIgnoredTranscripts = listOf(
+            "아 그래?",
+            "플 쓸 거면 사이온한테 쓰지",
+            "플 안 빠졌잖아 씨발 찍었잖아",
+            "곧 용 나와서 용",
+            "아 이 새끼 탑 플래시는"
+        )
+        for (phrase in realIgnoredTranscripts) {
+            val res = audioClient.parseAudioCommandJson("""{"speech":true,"text":"$phrase"}""", enemies)
+            assertTrue("Expected ignored real transcript to produce empty commands: $phrase -> ${res.commands}", res.commands.isEmpty())
+        }
+
+        // 4. AdaptiveSpeechDetector rejects steady ambient hiss (~600 RMS) and 250Hz vibration motor hum (ZCR ~0.031)
+        val detector = AdaptiveSpeechDetector()
+        fun frameHiss(amp: Short) = ShortArray(AdaptiveSpeechDetector.FRAME_SIZE) { i ->
+            if (i % 2 == 0) amp else (-amp).toShort()
+        }
+        repeat(60) {
+            assertNull(detector.processFrame(frameHiss(600)))
+        }
+        assertFalse(detector.isSpeaking)
+
+        // 250Hz sine wave at amplitude 2800 (RMS ~1980, ZCR ~0.031 < 0.045) simulating phone vibration motor hum
+        var sampleIdx = 0
+        var motorCaptured: com.duorank.gankflashtimer.domain.CompletedUtterance? = null
+        repeat(25) {
+            val frame = ShortArray(AdaptiveSpeechDetector.FRAME_SIZE) {
+                val v = (kotlin.math.sin(2.0 * Math.PI * 250.0 * sampleIdx / 16000.0) * 2800.0).toInt().toShort()
+                sampleIdx++
+                v
+            }
+            detector.processFrame(frame)?.let { motorCaptured = it }
+        }
+        repeat(25) {
+            detector.processFrame(frameHiss(400))?.let { motorCaptured = it }
+        }
+        assertNull("Pure 250Hz vibration motor hum (low ZCR) must be rejected by post-capture gate", motorCaptured)
+    }
 }

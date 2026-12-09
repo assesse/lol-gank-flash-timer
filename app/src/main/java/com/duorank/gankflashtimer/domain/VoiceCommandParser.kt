@@ -125,7 +125,10 @@ object VoiceCommandParser {
         "Lissandra" to listOf("리산", "리산드라"),
         "Zed" to listOf("제드"),
         "Yone" to listOf("요네"),
-        "Yasuo" to listOf("야스오")
+        "Yasuo" to listOf("야스오"),
+        "Lucian" to listOf("루시", "루시안"),
+        "Alistar" to listOf("알리"),
+        "Sion" to listOf("사이온")
     )
 
     private val CHOSEONG = charArrayOf(
