@@ -127,11 +127,11 @@ class AdaptiveSpeechDetector(
         private const val ONSET_CONSECUTIVE_FRAMES = 4 // 80 ms sustained onset (ignores <60ms keyboard clicks)
         private const val END_SILENCE_FRAMES = 18 // 360 ms silence tail
         private const val MAX_CAPTURE_FRAMES = 200 // 4.0 s max single command clip
-        private const val MIN_ACTIVE_SPEECH_FRAMES = 9 // 180 ms active speech minimum (captures quick "정글 노플")
+        private const val MIN_ACTIVE_SPEECH_FRAMES = 11 // 220 ms active speech minimum (captures quick "정글 노플", filters brief noise)
 
-        private const val MIN_ONSET_RMS = 650.0
+        private const val MIN_ONSET_RMS = 850.0
         private const val MIN_SUSTAIN_RMS = 340.0
-        private const val ONSET_MULTIPLIER = 2.25
+        private const val ONSET_MULTIPLIER = 2.45
         private const val SUSTAIN_MULTIPLIER = 1.35
     }
 }

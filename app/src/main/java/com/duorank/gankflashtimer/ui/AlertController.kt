@@ -70,6 +70,9 @@ class AlertController(context: Context) {
 
     init {
         initTts()
+        executor.execute {
+            runCatching { File(appContext.filesDir, "voice_cache").deleteRecursively() }
+        }
     }
 
     private fun initTts() {
@@ -117,7 +120,7 @@ class AlertController(context: Context) {
     }
 
     fun cachedFileForKey(tone: VoiceTone, cacheKey: String): File {
-        return File(appContext.filesDir, "voice_cache/${tone.cacheDirName}/$cacheKey.wav")
+        return File(appContext.filesDir, "voice_cache_v2/${tone.cacheDirName}/$cacheKey.wav")
     }
 
     fun cachedCampFile(tone: VoiceTone, line: VoiceLine): File {
@@ -284,6 +287,10 @@ class AlertController(context: Context) {
                 VoiceLine.BARON_30 -> R.raw.obj_m_baron_30
             }
         }
+    }
+
+    fun hasBundledFlash(tone: VoiceTone, roles: List<EnemyRole>, type: FlashVoiceType): Boolean {
+        return rawResForFlash(tone, roles, type) != null
     }
 
     private fun rawResForFlash(

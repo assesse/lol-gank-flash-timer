@@ -40,21 +40,34 @@ object VoiceCommandParser {
     )
 
     private val ULT_DOWN_TRIGGERS = listOf(
-        "노궁극기", "노궁", "노 궁", "노공", "노 공", "로궁", "로 궁", "로공", "누궁", "너궁", "농궁",
-        "무궁", "노구", "녹음", "노알", "노 알",
-        "궁극기없", "궁극기 없", "궁극기빠", "궁극기 빠", "궁극기씀", "궁극기 씀", "궁극기썼", "궁극기 썼",
+        "노궁극기", "노궁", "노 궁", "노알", "노 알",
+        "궁극기없", "궁극기 없", "궁극기빠", "궁극기 빠",
+        "궁극기씀", "궁극기 씀", "궁극기썼", "궁극기 썼", "궁극기나감", "궁극기 나감",
         "궁없", "궁 없", "궁빠", "궁 빠", "궁뺌", "궁 뺌", "궁뺐", "궁 뺐",
         "궁씀", "궁 씀", "궁썼", "궁 썼", "궁나감", "궁 나감"
     )
 
     private val FLASH_DOWN_TRIGGERS = listOf(
-        "노플래시", "노플레시", "노플", "노풀", "노 풀", "높을", "높음", "노블", "너플", "로플", "로 풀", "로 플", "로풀",
-        "호풀", "호 풀", "호플", "호 플", "오플", "오풀",
-        "노폴", "노프", "노품", "오픈", "노플래", "노플레",
+        "노플래시", "노플레시", "노플래쉬", "노플", "노풀", "노 풀", "노 플",
         "플래시없", "플래시 없", "플래쉬없", "플래쉬 없",
-        "플없", "플 없", "플빠", "플 빠", "플뺌", "플 뺌", "플뺐", "플 뺐", "플씀", "플 씀", "플썼", "플 썼",
-        "플나감", "플 나감", "점멸빠", "점멸 빠", "점멸씀", "점멸 씀", "점멸썼", "점멸 썼",
-        "점멸없", "점멸 없", "점멸", "플래시", "플래쉬", "플러시"
+        "플래시빠", "플래시 빠", "플래쉬빠", "플래쉬 빠",
+        "플래시씀", "플래시 씀", "플래시썼", "플래시 썼",
+        "플래쉬씀", "플래쉬 씀", "플래쉬썼", "플래쉬 썼",
+        "플없", "플 없", "플빠", "플 빠", "플뺌", "플 뺌", "플뺐", "플 뺐",
+        "플씀", "플 씀", "플썼", "플 썼", "플나감", "플 나감",
+        "점멸빠", "점멸 빠", "점멸뺌", "점멸 뺌", "점멸뺐", "점멸 뺐",
+        "점멸씀", "점멸 씀", "점멸썼", "점멸 썼",
+        "점멸없", "점멸 없", "점멸나감", "점멸 나감"
+    )
+
+    private val SPELL_QUESTION_OR_SPECULATIVE_COMMON = listOf(
+        "인가", "일까", "인지", "있나", "있냐", "없나", "없냐", "빠졌나", "빠졌냐", "썼나", "썼냐",
+        "같은데", "거같", "것같", "같아", "같애", "같네", "일수도", "을수도", "수도있",
+        "아마", "혹시", "모르겠", "이면", "라면", "조심", "빼자", "빼야", "안빠", "아직"
+    )
+
+    private val SPELL_DOWN_EXTRA_BLOCK_PATTERNS = listOf(
+        "있어", "있음", "있지"
     )
 
     private val ROLE_KEYWORDS: List<Pair<EnemyRole, List<String>>> = listOf(
@@ -280,6 +293,40 @@ object VoiceCommandParser {
         return out
     }
 
+    internal fun isSpeculativeOrQuestionSpellSpeech(
+        rawText: String,
+        includeUpAvailableWords: Boolean = true
+    ): Boolean {
+        if ('?' in rawText) return true
+        val norm = normalizeKo(rawText)
+        if (SPELL_QUESTION_OR_SPECULATIVE_COMMON.any { norm.contains(it) }) return true
+        return includeUpAvailableWords && SPELL_DOWN_EXTRA_BLOCK_PATTERNS.any { norm.contains(it) }
+    }
+
+    internal fun hasConfirmedActionCue(rawText: String, action: VoiceAction): Boolean {
+        if (rawText.isBlank()) return false
+        val norm = normalizeKo(rawText)
+        return when (action) {
+            VoiceAction.FLASH_DOWN -> !isSpeculativeOrQuestionSpellSpeech(rawText, includeUpAvailableWords = true) &&
+                FLASH_DOWN_TRIGGERS.any { norm.contains(normalizeKo(it)) }
+            VoiceAction.FLASH_UP -> !isSpeculativeOrQuestionSpellSpeech(rawText, includeUpAvailableWords = false) &&
+                FLASH_UP_TRIGGERS.any { norm.contains(normalizeKo(it)) }
+            VoiceAction.ULT_DOWN -> !isSpeculativeOrQuestionSpellSpeech(rawText, includeUpAvailableWords = true) &&
+                ULT_DOWN_TRIGGERS.any { norm.contains(normalizeKo(it)) }
+            VoiceAction.ULT_UP -> !isSpeculativeOrQuestionSpellSpeech(rawText, includeUpAvailableWords = false) &&
+                ULT_UP_TRIGGERS.any { norm.contains(normalizeKo(it)) }
+            VoiceAction.LUCIDITY_ON -> !isSpeculativeOrQuestionSpellSpeech(rawText, includeUpAvailableWords = false) &&
+                LUCIDITY_TRIGGERS.any { norm.contains(normalizeKo(it)) }
+            VoiceAction.OBJ_DRAGON_ALLY,
+            VoiceAction.OBJ_DRAGON_ENEMY,
+            VoiceAction.OBJ_BARON_ALLY,
+            VoiceAction.OBJ_BARON_ENEMY -> hasObjectiveKeyword(rawText) && !isSpeculativeOrNonKillObjectiveSpeech(rawText)
+            VoiceAction.OBJ_DRAGON_CANCEL,
+            VoiceAction.OBJ_BARON_CANCEL -> hasObjectiveKeyword(rawText) &&
+                (norm.contains("취소") || norm.contains("리셋") || norm.contains("초기화") || norm.contains("잘못"))
+        }
+    }
+
     internal fun parseSingle(rawText: String, enemies: List<EnemySlot>): List<ParsedVoiceCommand> {
         val cleaned = rawText.trim()
         if (cleaned.isEmpty()) return emptyList()
@@ -289,6 +336,8 @@ object VoiceCommandParser {
         val matches = findAllTriggers(norm)
         if (matches.isEmpty()) return objectiveCmds
 
+        val blockAllSpellCalls = isSpeculativeOrQuestionSpellSpeech(cleaned, includeUpAvailableWords = false)
+        val blockDownSpellCalls = isSpeculativeOrQuestionSpellSpeech(cleaned, includeUpAvailableWords = true)
         val results = mutableListOf<ParsedVoiceCommand>()
         results.addAll(objectiveCmds)
         var cursor = 0
@@ -319,6 +368,10 @@ object VoiceCommandParser {
             val segmentRoles = resolveRolesForSegment(segmentNorm, cleaned, enemies)
             for (role in segmentRoles) {
                 for (act in actions) {
+                    if (blockAllSpellCalls) continue
+                    if (blockDownSpellCalls && (act == VoiceAction.FLASH_DOWN || act == VoiceAction.ULT_DOWN)) {
+                        continue
+                    }
                     results.add(
                         ParsedVoiceCommand(
                             role = role,
@@ -434,7 +487,7 @@ object VoiceCommandParser {
             }
         }
 
-        return if (bestScore >= 0.65 && (bestScore - secondScore) >= 0.10) bestRole else null
+        return if (bestScore >= 0.72 && (bestScore - secondScore) >= 0.12) bestRole else null
     }
 
     private fun normalizeKo(text: String): String {

@@ -138,6 +138,10 @@ class GeminiTtsClient {
         firstAttempt
     }
 
+    internal fun buildTtsTranscript(textKo: String): String {
+        return textKo.trim()
+    }
+
     private fun executeSynthesis(
         apiKey: String,
         model: String,
@@ -146,10 +150,10 @@ class GeminiTtsClient {
         outFile: File,
         startMs: Long
     ): Result<Long> {
-        val prompt = "차분하고 정중하며 사무적인 한국어 전술 비서 톤으로 아래 대사만 또렷하고 간결하게 한 번 읽어주세요.\n$textKo"
+        val transcript = buildTtsTranscript(textKo)
         val payload = mapOf(
             "contents" to listOf(
-                mapOf("parts" to listOf(mapOf("text" to prompt)))
+                mapOf("parts" to listOf(mapOf("text" to transcript)))
             ),
             "generationConfig" to mapOf(
                 "responseModalities" to listOf("AUDIO"),

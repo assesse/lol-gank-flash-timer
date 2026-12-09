@@ -113,14 +113,7 @@ class VoiceCommandListener(
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
-                    if (!shouldListen || pausedForTts || isTtsSpeaking()) return
-                    val list = partialResults
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.filter { it.isNotBlank() }
-                        .orEmpty()
-                    if (list.isNotEmpty()) {
-                        onHypotheses(list, false)
-                    }
+                    // Only commit commands from finalized sentences (onResults) to prevent mid-phrase false triggers
                 }
 
                 override fun onResults(results: Bundle?) {

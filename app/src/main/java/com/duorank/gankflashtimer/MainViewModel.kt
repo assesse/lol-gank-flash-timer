@@ -278,14 +278,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             announcedUpEventIds = announcedUpEventIds
                         )
                         for (u in upcoming) {
-                            prefetchDynamicFlashClip(geminiKey, current.settings.voiceTone, u)
+                            if (!alertController.hasBundledFlash(current.settings.voiceTone, u.roles, u.type)) {
+                                prefetchDynamicFlashClip(geminiKey, current.settings.voiceTone, u)
+                            }
                         }
                         FlashVoiceBatcher.upcomingUltToPrefetch(
                             enemies = current.enemies,
                             remainingUltByRole = remainingUltByRole,
                             announcedUltUpEventIds = announcedUltUpEventIds
                         )?.let { u ->
-                            prefetchDynamicFlashClip(geminiKey, current.settings.voiceTone, u)
+                            if (!alertController.hasBundledFlash(current.settings.voiceTone, u.roles, u.type)) {
+                                prefetchDynamicFlashClip(geminiKey, current.settings.voiceTone, u)
+                            }
                         }
                     }
                 }
@@ -530,12 +534,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         announcedUpEventIds.clear()
         announcedUltUpEventIds.clear()
         _uiState.update { it.copy(screen = AppScreen.IN_GAME) }
-
-        val st = _uiState.value
-        val geminiKey = st.settings.geminiApiKey.trim()
-        if (geminiKey.isNotEmpty()) {
-            prefetchCampVoicesInBackground(geminiKey, st.settings.voiceTone)
-        }
     }
 
     fun backToSetup() {
@@ -1079,40 +1077,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun playCampLineWithLatencyGuard(line: VoiceLine, tone: VoiceTone, mode: AlertMode) {
-        if (mode != AlertMode.SOUND_VIBRATE) {
-            alertController.playCachedOrBundledCamp(line, tone, mode)
-            return
-        }
-        val cached = alertController.cachedCampFile(tone, line)
-        val geminiKey = _uiState.value.settings.geminiApiKey.trim()
-        if ((cached.exists() && cached.length() > 1000L) || geminiKey.isEmpty()) {
-            alertController.playCachedOrBundledCamp(line, tone, mode)
-            return
-        }
-        // Race Gemini TTS against 950ms budget: if <= 950ms play Gemini WAV; else play instant bundled Neural MP3
-        viewModelScope.launch {
-            val ms = withTimeoutOrNull(GEMINI_LIVE_BUDGET_MS) {
-                geminiTtsClient.synthesizeTextToFile(
-                    apiKey = geminiKey,
-                    textKo = line.textKo,
-                    tone = tone,
-                    outFile = cached
-                ).getOrNull()
-            }
-            if (ms == null) {
-                alertController.playCachedOrBundledCamp(line, tone, mode)
-                // Finish caching quietly in background for next game
-                launch {
-                    geminiTtsClient.synthesizeTextToFile(geminiKey, textKo = line.textKo, tone = tone, outFile = cached)
-                }
-            } else {
-                alertController.playCachedOrBundledCamp(line, tone, mode)
-            }
-        }
+        // Bundled Neural MP3s already cover all 11 camp/objective briefings with 0ms latency and clean audio
+        alertController.playCachedOrBundledCamp(line, tone, mode)
     }
 
     private fun playFlashEventWithLatencyGuard(event: FlashVoiceEvent, tone: VoiceTone, mode: AlertMode) {
-        if (mode != AlertMode.SOUND_VIBRATE) {
+        if (mode != AlertMode.SOUND_VIBRATE ||
+            alertController.hasBundledFlash(tone, event.roles, event.type)
+        ) {
             alertController.playCachedOrBundledFlash(event, tone, mode)
             return
         }
@@ -1138,22 +1110,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } else {
                 alertController.playCachedOrBundledFlash(event, tone, mode)
-            }
-        }
-    }
-
-    private fun prefetchCampVoicesInBackground(apiKey: String, tone: VoiceTone) {
-        viewModelScope.launch {
-            for (line in VoiceLine.entries) {
-                val out = alertController.cachedCampFile(tone, line)
-                if (!out.exists() || out.length() <= 1000L) {
-                    geminiTtsClient.synthesizeTextToFile(
-                        apiKey = apiKey,
-                        textKo = line.textKo,
-                        tone = tone,
-                        outFile = out
-                    )
-                }
             }
         }
     }

@@ -296,6 +296,9 @@ class DomainVerificationTest {
         val tts = GeminiTtsClient()
         assertEquals(24000, tts.parseSampleRateFromMime("audio/L16;codec=pcm;rate=24000"))
         assertEquals("gemini-3.8-flash-lite-tts", tts.pickBestTtsModel(listOf("gemini-2.5-flash", "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")))
+        val transcript = tts.buildTtsTranscript("  용 30초 전입니다.  ")
+        assertEquals("용 30초 전입니다.", transcript)
+        assertTrue(!transcript.contains("비서") && !transcript.contains("읽어주세요"))
 
         val wav = tts.wrapPcmAsWav(ByteArray(100), sampleRate = 24000)
         assertEquals(144, wav.size)
@@ -356,16 +359,16 @@ class DomainVerificationTest {
             slot(EnemyRole.SUP, "Thresh")
         )
 
-        // Exact user recordings & common Korean STT mishearings
+        // Exact user recordings & valid Korean STT variants
         assertEquals(listOf(EnemyRole.JG), VoiceCommandParser.parse(listOf("정글 노플"), enemies).map { it.role })
-        assertEquals(listOf(EnemyRole.JG), VoiceCommandParser.parse(listOf("정글로 풀"), enemies).map { it.role })
-        assertEquals(listOf(EnemyRole.JG), VoiceCommandParser.parse(listOf("정글 오픈"), enemies).map { it.role })
+        assertEquals(listOf(EnemyRole.JG), VoiceCommandParser.parse(listOf("정글 노풀"), enemies).map { it.role })
+        assertEquals(listOf(EnemyRole.MID), VoiceCommandParser.parse(listOf("미드 플 빠짐"), enemies).map { it.role })
         assertEquals(listOf(EnemyRole.JG, EnemyRole.MID), VoiceCommandParser.parse(listOf("상대 미드 정글 노플"), enemies).map { it.role })
         assertEquals(listOf(EnemyRole.BOT), VoiceCommandParser.parse(listOf("이즈 노플"), enemies).map { it.role })
-        assertEquals(listOf(EnemyRole.BOT), VoiceCommandParser.parse(listOf("이준호 풀"), enemies).map { it.role })
+        assertEquals(listOf(EnemyRole.BOT), VoiceCommandParser.parse(listOf("이즈 플 빠짐"), enemies).map { it.role })
         assertTrue(VoiceCommandParser.parse(listOf("바텀 풀캠 조심"), enemies).isEmpty())
 
-        // Gemini Audio JSON parser
+        // Gemini Audio JSON parser + strict anti-hallucination guard
         val audioClient = GeminiAudioCommandClient()
         val parsed = audioClient.parseAudioCommandJson(
             """{"heard":"상대 미드 정글 노플","commands":[{"role":"MID","action":"FLASH_DOWN"},{"role":"JG","action":"FLASH_DOWN"}]}""",
@@ -374,6 +377,24 @@ class DomainVerificationTest {
         assertEquals("상대 미드 정글 노플", parsed.heardText)
         assertEquals(listOf(EnemyRole.MID, EnemyRole.JG), parsed.commands.map { it.role })
         assertTrue(parsed.commands.all { it.action == VoiceAction.FLASH_DOWN })
+
+        val hallu1 = audioClient.parseAudioCommandJson(
+            """{"heard":"정글 온다","commands":[{"role":"JG","action":"FLASH_DOWN"}]}""",
+            enemies
+        )
+        assertTrue("Expected phantom 노플 from '정글 온다' to be blocked", hallu1.commands.isEmpty())
+
+        val hallu2 = audioClient.parseAudioCommandJson(
+            """{"heard":"원딜 플 있나?","commands":[{"role":"BOT","action":"FLASH_DOWN"}]}""",
+            enemies
+        )
+        assertTrue("Expected question '원딜 플 있나?' to be blocked", hallu2.commands.isEmpty())
+
+        val hallu3 = audioClient.parseAudioCommandJson(
+            """{"heard":"","commands":[{"role":"JG","action":"FLASH_DOWN"}]}""",
+            enemies
+        )
+        assertTrue("Expected empty heard hallucination to be blocked", hallu3.commands.isEmpty())
 
         val chatter = audioClient.parseAudioCommandJson(
             """{"heard":"아 까비","commands":[]}""",
@@ -394,11 +415,16 @@ class DomainVerificationTest {
             slot(EnemyRole.SUP, "Thresh")
         )
 
-        // Role callouts & STT variants
-        val botNoFlash = VoiceCommandParser.parse(listOf("원딜 높을"), enemies)
+        // Role callouts & valid variants
+        val botNoFlash = VoiceCommandParser.parse(listOf("원딜 노플"), enemies)
         assertEquals(1, botNoFlash.size)
         assertEquals(EnemyRole.BOT, botNoFlash[0].role)
         assertEquals(VoiceAction.FLASH_DOWN, botNoFlash[0].action)
+
+        val botFlashMissing = VoiceCommandParser.parse(listOf("원딜 점멸 없음"), enemies)
+        assertEquals(1, botFlashMissing.size)
+        assertEquals(EnemyRole.BOT, botFlashMissing[0].role)
+        assertEquals(VoiceAction.FLASH_DOWN, botFlashMissing[0].action)
 
         // Multi-target callout
         val duoNoFlash = VoiceCommandParser.parse(listOf("원딜 서폿 노플"), enemies)
@@ -421,10 +447,27 @@ class DomainVerificationTest {
         assertEquals(VoiceAction.LUCIDITY_ON, bootsSup.single().action)
         assertEquals(EnemyRole.SUP, bootsSup.single().role)
 
-        // Normal duo chatter & TTS playback must produce zero commands
-        assertTrue(VoiceCommandParser.parse(listOf("바텀 뒤로 빠져"), enemies).isEmpty())
-        assertTrue(VoiceCommandParser.parse(listOf("육캠 끝, 바텀 조심"), enemies).isEmpty())
-        assertTrue(VoiceCommandParser.parse(listOf("용 치자"), enemies).isEmpty())
+        // Normal duo chatter, ordinary Korean words, questions, speculative speech & TTS playback must produce zero commands
+        val nonCommands = listOf(
+            "바텀 뒤로 빠져",
+            "육캠 끝, 바텀 조심",
+            "용 치자",
+            "정글 오픈",
+            "미드 오픈",
+            "원딜 딜 높음",
+            "바텀으로 풀푸시",
+            "원딜 점멸 조심",
+            "정글 플래시 있어?",
+            "정글 노플인가?",
+            "원딜 플 빠진거 같은데",
+            "미드 노플이면 들어가자",
+            "원딜 플 안 빠졌어",
+            "정글 녹음"
+        )
+        for (phrase in nonCommands) {
+            val res = VoiceCommandParser.parse(listOf(phrase), enemies)
+            assertTrue("Expected false-positive phrase to be rejected: $phrase -> $res", res.isEmpty())
+        }
     }
 
     @Test
@@ -642,8 +685,8 @@ class DomainVerificationTest {
         val leeUlt = VoiceCommandParser.parse(listOf("리신 궁 없어"), enemies)
         assertEquals(listOf(EnemyRole.JG to VoiceAction.ULT_DOWN), leeUlt.map { it.role to it.action })
 
-        val jgSttVariant = VoiceCommandParser.parse(listOf("정글 녹음"), enemies)
-        assertEquals(listOf(EnemyRole.JG to VoiceAction.ULT_DOWN), jgSttVariant.map { it.role to it.action })
+        val jgUltVariant = VoiceCommandParser.parse(listOf("정글 궁 빠짐"), enemies)
+        assertEquals(listOf(EnemyRole.JG to VoiceAction.ULT_DOWN), jgUltVariant.map { it.role to it.action })
 
         val duoUlt = VoiceCommandParser.parse(listOf("원딜 서폿 노궁"), enemies)
         assertEquals(

@@ -169,6 +169,12 @@ class GeminiAudioCommandClient {
             - Questions (MUST return []): "용 먹었나?", "상대 몇용이지?", "용 언제 나와?"
             - Planning / conditional / in-progress (MUST return []): "상대 3용이라 막아야 돼", "용 치자", "바론 먹는 중", "용 준비하자"
 
+            STRICT PRECISION RULE (NEVER GUESS OR HALLUCINATE):
+            Transcribe literally what the user actually spoke into "heard".
+            NEVER invent "노플" or emit FLASH_DOWN / ULT_DOWN unless the speaker explicitly pronounced an explicit Flash/Ult-down callout ("노플", "노풀", "플 빠짐/없음/씀", "점멸 빠짐/없음/씀", "노궁", "궁 없어/빠짐/씀").
+            You MUST return "commands": [] for ordinary game chatter, conditional statements, questions, speculation, or unclear noise, such as:
+            "정글 온다", "원딜 잡아", "미드 오픈", "탑 딜 높음", "원딜 점멸 조심", "정글 플 있나?", "원딜 플 빠진거 같은데", "아 까비", or background chatter -> {"heard":"","commands":[]}.
+
             Note Korean short/slang names: 탑=TOP, 정글=JG, 미드=MID, 원딜/바텀/봇=BOT, 서폿=SUP, 이즈=이즈리얼, 모데=모데카이저, 말파=말파이트, 자헨=Zaahen, 리신=리 신, 쓰레시=쓰레쉬, 케틀=케이틀린, 미포=미스 포츈, 블츠=블리츠크랭크.
             If there is NO explicit confirmed command (just normal game talk, speculation, or noise), return "commands": [].
 
@@ -242,7 +248,7 @@ class GeminiAudioCommandClient {
             val a = abs(s.toInt())
             if (a > maxAbs) maxAbs = a
         }
-        if (maxAbs !in 150..20000) return pcmSamples
+        if (maxAbs !in 450..20000) return pcmSamples
         val gain = (22000.0 / maxAbs.toDouble()).coerceAtMost(6.0)
         return ShortArray(pcmSamples.size) { i ->
             (pcmSamples[i].toDouble() * gain).roundToInt()
@@ -289,7 +295,6 @@ class GeminiAudioCommandClient {
             }
 
         val heard = parsed.heard.orEmpty().trim()
-        val isSpeculativeObjectiveHeard = VoiceCommandParser.isSpeculativeOrNonKillObjectiveSpeech(heard)
         val directCommands = parsed.commands.orEmpty().mapNotNull { item ->
             val action = when (item.action?.uppercase()?.trim()) {
                 "FLASH_DOWN", "NO_FLASH", "FLASH_USED", "FLASH" -> VoiceAction.FLASH_DOWN
@@ -306,13 +311,11 @@ class GeminiAudioCommandClient {
                 else -> null
             } ?: return@mapNotNull null
 
+            if (!VoiceCommandParser.hasConfirmedActionCue(heard, action)) {
+                return@mapNotNull null
+            }
+
             if (action.isObjective) {
-                if (action != VoiceAction.OBJ_DRAGON_CANCEL &&
-                    action != VoiceAction.OBJ_BARON_CANCEL &&
-                    isSpeculativeObjectiveHeard
-                ) {
-                    return@mapNotNull null
-                }
                 val validCount = item.count?.takeIf { it in 1..4 }
                 return@mapNotNull ParsedVoiceCommand(
                     role = EnemyRole.JG,
