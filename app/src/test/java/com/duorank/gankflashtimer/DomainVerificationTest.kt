@@ -6,6 +6,7 @@ import com.duorank.gankflashtimer.data.GeminiTtsClient
 import com.duorank.gankflashtimer.data.GeminiVisionClient
 import com.duorank.gankflashtimer.data.RiotSpectatorClient
 import com.duorank.gankflashtimer.data.SettingsStore
+import com.duorank.gankflashtimer.data.VoiceRecordingStore
 import com.duorank.gankflashtimer.domain.AdaptiveSpeechDetector
 import com.duorank.gankflashtimer.domain.Champion
 import com.duorank.gankflashtimer.domain.ClearMilestone
@@ -856,5 +857,52 @@ class DomainVerificationTest {
             alreadyFiredKeys = fired
         )
         assertEquals(listOf(VoiceLine.ELDER_30), elder30.map { it.voiceLine })
+    }
+
+    @Test
+    fun voiceRecordingStoreSavesUpdatesPrunesAndSanitizesNames() {
+        val tempDir = java.nio.file.Files.createTempDirectory("voice_rec_test").toFile()
+        try {
+            val store = VoiceRecordingStore(baseDir = tempDir, maxEntries = 2)
+            val samples1 = ShortArray(1600) { if (it % 2 == 0) 2000 else -2000 } // 100ms, peak 2000, rms 2000
+            val e1 = store.saveRawWav(samples1, sampleRate = 16000, createdAtMs = 1_700_000_001_000L)
+            assertEquals(100L, e1.durationMs)
+            assertEquals(2000, e1.peakAmp)
+            assertEquals(2000, e1.rms)
+
+            val wavFile1 = File(e1.filePath)
+            assertTrue(wavFile1.exists())
+            val wavBytes = wavFile1.readBytes()
+            assertEquals(44 + samples1.size * 2, wavBytes.size)
+            assertEquals("RIFF", String(wavBytes, 0, 4, Charsets.US_ASCII))
+            assertEquals("WAVE", String(wavBytes, 8, 4, Charsets.US_ASCII))
+
+            val updated = store.updateResult(
+                id = e1.id,
+                heardText = "정글 노플/테스트",
+                resultSummary = "정글 노플",
+                wasTriggered = true,
+                isError = false
+            )
+            assertNotNull(updated)
+            assertTrue(updated!!.wasTriggered)
+            val exportName = store.buildExportDisplayName(updated)
+            assertTrue(exportName.endsWith(".wav"))
+            assertTrue(exportName.contains("_발동_"))
+            assertFalse(exportName.contains('/'))
+
+            // Add 2 more entries to verify pruning keeps only newest 2 files
+            val e2 = store.saveRawWav(samples1, sampleRate = 16000, createdAtMs = 1_700_000_002_000L)
+            val e3 = store.saveRawWav(samples1, sampleRate = 16000, createdAtMs = 1_700_000_003_000L)
+            val listed = store.listEntries()
+            assertEquals(listOf(e3.id, e2.id), listed.map { it.id })
+            assertFalse(wavFile1.exists())
+
+            store.clearAll()
+            assertTrue(store.listEntries().isEmpty())
+            assertFalse(File(e3.filePath).exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

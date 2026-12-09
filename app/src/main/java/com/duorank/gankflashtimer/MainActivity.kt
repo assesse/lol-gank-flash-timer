@@ -1,6 +1,7 @@
 package com.duorank.gankflashtimer
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
@@ -267,6 +268,7 @@ class MainActivity : ComponentActivity() {
                         riotTestStatus = uiState.riotTestStatus,
                         isGeneratingVoices = uiState.isGeneratingVoices,
                         voiceGenStatus = uiState.voiceGenStatus,
+                        voiceRecordings = uiState.voiceRecordings,
                         onSelectVoiceTone = viewModel::setVoiceTone,
                         onGenerateGeminiVoices = viewModel::generateGeminiVoices,
                         onTestGemini = viewModel::testGeminiConnection,
@@ -281,6 +283,31 @@ class MainActivity : ComponentActivity() {
                                 ).show()
                             }
                         },
+                        onToggleAutoSaveVoice = viewModel::setAutoSaveVoiceClips,
+                        onPlayVoiceRecording = { rec ->
+                            if (!viewModel.playVoiceRecording(rec)) {
+                                Toast.makeText(context, "녹음 파일을 재생할 수 없습니다.", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onShareVoiceRecording = { rec ->
+                            runCatching {
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    File(rec.filePath)
+                                )
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "audio/wav"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "녹음본 공유"))
+                            }.onFailure {
+                                Toast.makeText(context, "녹음본 공유를 시작할 수 없습니다.", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onDeleteVoiceRecording = viewModel::deleteVoiceRecording,
+                        onClearVoiceRecordings = viewModel::clearVoiceRecordings,
                         onSave = viewModel::saveSettings,
                         onDismiss = { showSettings = false }
                     )

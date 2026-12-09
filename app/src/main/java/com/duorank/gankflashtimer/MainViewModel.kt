@@ -16,6 +16,8 @@ import com.duorank.gankflashtimer.data.LoadingScanResult
 import com.duorank.gankflashtimer.data.RiotSpectatorClient
 import com.duorank.gankflashtimer.data.ScannedPlayer
 import com.duorank.gankflashtimer.data.SettingsStore
+import com.duorank.gankflashtimer.data.VoiceRecordingEntry
+import com.duorank.gankflashtimer.data.VoiceRecordingStore
 import com.duorank.gankflashtimer.domain.AlertMode
 import com.duorank.gankflashtimer.domain.Champion
 import com.duorank.gankflashtimer.domain.ClearMilestone
@@ -44,6 +46,7 @@ import com.duorank.gankflashtimer.domain.VoiceCommandParser
 import com.duorank.gankflashtimer.domain.VoiceLine
 import com.duorank.gankflashtimer.domain.VoiceTone
 import com.duorank.gankflashtimer.ui.AlertController
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,6 +54,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 enum class AppScreen {
@@ -109,7 +113,8 @@ data class MainUiState(
     val isVoiceFeedbackError: Boolean = false,
     val forceLocalVoiceFallback: Boolean = false,
     val isGeneratingVoices: Boolean = false,
-    val voiceGenStatus: String? = null
+    val voiceGenStatus: String? = null,
+    val voiceRecordings: List<VoiceRecordingEntry> = emptyList()
 ) {
     val enemyJungler: Champion?
         get() = enemies.firstOrNull { it.role == EnemyRole.JG }?.champion
@@ -146,6 +151,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val geminiAudioClient = GeminiAudioCommandClient()
     private val riotClient = RiotSpectatorClient()
     private val alertController = AlertController(application)
+    private val voiceRecordingStore = VoiceRecordingStore(application)
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -185,6 +191,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         startTicker()
+        refreshVoiceRecordings()
         if (loadedSettings.geminiApiKey.isNotBlank()) {
             probeGeminiOnStartup(loadedSettings.geminiApiKey, loadedSettings.geminiModel)
         }
@@ -1162,6 +1169,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showVoiceBanner("🎙 짧게 끊김 (조금 더 또렷하게)", isError = true)
     }
 
+    fun setAutoSaveVoiceClips(enabled: Boolean) {
+        settingsStore.saveAutoSaveVoiceClips(enabled)
+        _uiState.update {
+            it.copy(settings = it.settings.copy(autoSaveVoiceClips = enabled))
+        }
+    }
+
+    fun refreshVoiceRecordings() {
+        viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) { voiceRecordingStore.listEntries() }
+            _uiState.update { it.copy(voiceRecordings = items) }
+        }
+    }
+
+    fun playVoiceRecording(entry: VoiceRecordingEntry): Boolean {
+        return alertController.playRecordedClip(java.io.File(entry.filePath))
+    }
+
+    fun deleteVoiceRecording(id: String) {
+        viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) {
+                voiceRecordingStore.deleteEntry(id)
+                voiceRecordingStore.listEntries()
+            }
+            _uiState.update { it.copy(voiceRecordings = next) }
+        }
+    }
+
+    fun clearVoiceRecordings() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { voiceRecordingStore.clearAll() }
+            _uiState.update { it.copy(voiceRecordings = emptyList()) }
+        }
+    }
+
     fun handleCapturedAudioUtterance(pcmSamples: ShortArray, utteranceStartElapsedMs: Long) {
         val st = _uiState.value
         if (st.screen != AppScreen.IN_GAME) return
@@ -1174,39 +1216,87 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             inFlightVoiceAnalyses++
             _uiState.update { it.copy(isAnalyzingVoice = true) }
+            var savedEntryId: String? = null
             try {
+                if (st.settings.autoSaveVoiceClips) {
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching { voiceRecordingStore.saveRawWav(pcmSamples) }.getOrNull()
+                    }
+                    savedEntryId = saved?.id
+                    if (saved != null) {
+                        val updatedList = withContext(Dispatchers.IO) { voiceRecordingStore.listEntries() }
+                        _uiState.update { it.copy(voiceRecordings = updatedList) }
+                    }
+                }
+
                 val result = geminiAudioClient.recognizeCommands(
                     apiKey = geminiKey,
                     preferredModel = st.settings.geminiModel,
                     pcmSamples = pcmSamples,
                     enemies = _uiState.value.enemies
                 )
+
+                var outcomeHeard = ""
+                var outcomeSummary = "무음/미인식"
+                var outcomeTriggered = false
+                var outcomeError = false
+
                 result.onSuccess { audioRes ->
+                    outcomeHeard = audioRes.heardText
                     if (audioRes.commands.isNotEmpty()) {
-                        applyParsedVoiceCommands(
+                        val applied = applyParsedVoiceCommands(
                             commands = audioRes.commands,
                             heardPreview = audioRes.heardText,
                             castElapsedOverrideMs = utteranceStartElapsedMs
                         )
+                        if (applied.isNotEmpty()) {
+                            outcomeTriggered = true
+                            outcomeSummary = applied.joinToString(" · ")
+                        } else {
+                            outcomeSummary = "중복/쿨타임 중 무시"
+                        }
                     } else if (audioRes.heardText.isNotBlank()) {
                         if (VoiceCommandParser.hasObjectiveKeyword(audioRes.heardText) &&
                             VoiceCommandParser.isSpeculativeOrNonKillObjectiveSpeech(audioRes.heardText)
                         ) {
+                            outcomeSummary = "추측/미확정 보류"
                             showVoiceBanner("🎙 추측/미확정 보류: \"${audioRes.heardText.take(22)}\"", isError = false)
                         } else {
+                            outcomeSummary = "명령 없음"
                             showVoiceBanner("🎙 인식: \"${audioRes.heardText.take(26)}\"", isError = false)
                         }
                     } else {
+                        outcomeSummary = "무음/배경 소음"
                         showVoiceBanner("🎙 음성 작음/무음 인식", isError = true)
                     }
                 }.onFailure { err ->
+                    outcomeError = true
                     if (err is GeminiQuotaOrBillingException) {
+                        outcomeSummary = "결제/한도 오류 (${err.httpCode})"
                         _uiState.update { it.copy(forceLocalVoiceFallback = true) }
                         showVoiceBanner("🎙 Gemini 결제/한도(${err.httpCode}) → 무료 음성인식 자동 전환", isError = true)
                     } else {
                         val errText = err.message?.replace("\n", " ")?.take(56) ?: "응답 없음"
+                        outcomeSummary = "API 오류: $errText"
                         showVoiceBanner("🎙 API 오류: $errText", isError = true)
                     }
+                }
+
+                savedEntryId?.let { id ->
+                    val refreshed = withContext(Dispatchers.IO) {
+                        val updated = voiceRecordingStore.updateResult(
+                            id = id,
+                            heardText = outcomeHeard,
+                            resultSummary = outcomeSummary,
+                            wasTriggered = outcomeTriggered,
+                            isError = outcomeError
+                        )
+                        if (updated != null) {
+                            voiceRecordingStore.exportToPublicRecordings(getApplication(), updated)
+                        }
+                        voiceRecordingStore.listEntries()
+                    }
+                    _uiState.update { it.copy(voiceRecordings = refreshed) }
                 }
             } finally {
                 inFlightVoiceAnalyses = (inFlightVoiceAnalyses - 1).coerceAtLeast(0)
@@ -1243,7 +1333,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         commands: List<ParsedVoiceCommand>,
         heardPreview: String?,
         castElapsedOverrideMs: Long?
-    ) {
+    ): List<String> {
         val now = SystemClock.elapsedRealtime()
         val appliedSummaries = mutableListOf<String>()
         val alreadyCoolingRoles = mutableListOf<String>()
@@ -1345,6 +1435,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else if (alreadyCoolingRoles.isNotEmpty()) {
             showVoiceBanner("🎙 ${alreadyCoolingRoles.distinct().joinToString(", ")} 이미 쿨타임 중", isError = false)
         }
+        return appliedSummaries
     }
 
     fun saveSettings(

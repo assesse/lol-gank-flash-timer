@@ -13,7 +13,8 @@ data class AppSettings(
     val riotPlatform: String = "kr",
     val teamSide: TeamSide = TeamSide.BLUE,
     val alertMode: AlertMode = AlertMode.SOUND_VIBRATE,
-    val voiceTone: VoiceTone = VoiceTone.FEMALE
+    val voiceTone: VoiceTone = VoiceTone.FEMALE,
+    val autoSaveVoiceClips: Boolean = true
 )
 
 class SettingsStore(context: Context) {
@@ -37,7 +38,8 @@ class SettingsStore(context: Context) {
             riotPlatform = prefs.getString(KEY_RIOT_PLATFORM, "kr") ?: "kr",
             teamSide = runCatching { TeamSide.valueOf(sideName) }.getOrDefault(TeamSide.BLUE),
             alertMode = runCatching { AlertMode.valueOf(alertName) }.getOrDefault(AlertMode.SOUND_VIBRATE),
-            voiceTone = runCatching { VoiceTone.valueOf(toneName) }.getOrDefault(VoiceTone.FEMALE)
+            voiceTone = runCatching { VoiceTone.valueOf(toneName) }.getOrDefault(VoiceTone.FEMALE),
+            autoSaveVoiceClips = prefs.getBoolean(KEY_AUTO_SAVE_VOICE_CLIPS, true)
         )
     }
 
@@ -69,6 +71,10 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_VOICE_TONE, voiceTone.name).apply()
     }
 
+    fun saveAutoSaveVoiceClips(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_SAVE_VOICE_CLIPS, enabled).apply()
+    }
+
     companion object {
         const val DEFAULT_RIOT_API_KEY = ""
 
@@ -80,5 +86,6 @@ class SettingsStore(context: Context) {
         private const val KEY_TEAM_SIDE = "team_side"
         private const val KEY_ALERT_MODE = "alert_mode"
         private const val KEY_VOICE_TONE = "voice_tone"
+        private const val KEY_AUTO_SAVE_VOICE_CLIPS = "auto_save_voice_clips"
     }
 }

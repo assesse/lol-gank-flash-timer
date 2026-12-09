@@ -39,8 +39,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
 import com.duorank.gankflashtimer.data.AppSettings
+import com.duorank.gankflashtimer.data.VoiceRecordingEntry
 import com.duorank.gankflashtimer.domain.VoiceTone
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,11 +57,17 @@ fun SettingsSheet(
     riotTestStatus: String?,
     isGeneratingVoices: Boolean,
     voiceGenStatus: String?,
+    voiceRecordings: List<VoiceRecordingEntry>,
     onSelectVoiceTone: (VoiceTone) -> Unit,
     onGenerateGeminiVoices: (String, VoiceTone) -> Unit,
     onTestGemini: (String) -> Unit,
     onTestRiot: (String, String) -> Unit,
     onTestAlertSound: (VoiceTone) -> Unit,
+    onToggleAutoSaveVoice: (Boolean) -> Unit,
+    onPlayVoiceRecording: (VoiceRecordingEntry) -> Unit,
+    onShareVoiceRecording: (VoiceRecordingEntry) -> Unit,
+    onDeleteVoiceRecording: (String) -> Unit,
+    onClearVoiceRecordings: () -> Unit,
     onSave: (geminiKey: String, geminiModel: String, riotKey: String, riotId: String, platform: String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -308,6 +319,207 @@ fun SettingsSheet(
                     color = if (voiceGenStatus.startsWith("✓")) HextechColors.SafeEmerald else HextechColors.TextSecondary
                 )
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Voice Recording Auto-Save & Playback Review
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "🎙 음성 인식 녹음본 자동저장 (${voiceRecordings.size})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = HextechColors.TextSecondary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (voiceRecordings.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF2B141A))
+                                .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(8.dp))
+                                .clickable { onClearVoiceRecordings() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "전체 삭제",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFCA5A5)
+                            )
+                        }
+                    }
+                    val autoSave = settings.autoSaveVoiceClips
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (autoSave) HextechColors.SafeEmerald.copy(alpha = 0.22f) else HextechColors.SurfaceElevated)
+                            .border(
+                                width = 1.dp,
+                                color = if (autoSave) HextechColors.SafeEmerald else HextechColors.BorderSubtle,
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            .clickable { onToggleAutoSaveVoice(!autoSave) }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (autoSave) "자동저장 ON" else "자동저장 OFF",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (autoSave) HextechColors.SafeEmerald else HextechColors.TextMuted
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "내장 저장소(Recordings/LoLGankTimer) 및 앱 내에 최근 50개가 .wav로 자동 저장됩니다.",
+                fontSize = 11.sp,
+                color = HextechColors.TextMuted
+            )
+
+            if (voiceRecordings.isEmpty()) {
+                Text(
+                    text = "아직 저장된 녹음본이 없습니다. 인게임에서 마이크(🎙)가 켜진 상태로 발화하면 여기에 저장됩니다.",
+                    fontSize = 11.sp,
+                    color = HextechColors.TextMuted,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            } else {
+                var showAllRecordings by remember { mutableStateOf(false) }
+                val visibleRecordings = if (showAllRecordings) voiceRecordings else voiceRecordings.take(6)
+                val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    visibleRecordings.forEach { rec ->
+                        val statusTag = when {
+                            rec.wasTriggered -> "발동"
+                            rec.isError -> "오류"
+                            else -> "무시"
+                        }
+                        val statusColor = when {
+                            rec.wasTriggered -> HextechColors.SafeEmerald
+                            rec.isError -> HextechColors.DangerCrimson
+                            else -> HextechColors.TextMuted
+                        }
+                        val secStr = String.format(Locale.US, "%.1fs", rec.durationMs / 1000.0)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(HextechColors.SurfaceElevated)
+                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(statusColor.copy(alpha = 0.2f))
+                                            .border(1.dp, statusColor.copy(alpha = 0.65f), RoundedCornerShape(5.dp))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(
+                                            text = statusTag,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = statusColor
+                                        )
+                                    }
+                                    Text(
+                                        text = "${timeFmt.format(Date(rec.createdAtMs))} · $secStr · peak ${rec.peakAmp}",
+                                        fontSize = 10.sp,
+                                        color = HextechColors.TextSecondary
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "인식: \"${rec.heardText.ifBlank { "(무음/미인식)" }}\" → ${rec.resultSummary}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = HextechColors.TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(Color(0xFF102837))
+                                        .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.6f), RoundedCornerShape(7.dp))
+                                        .clickable { onPlayVoiceRecording(rec) }
+                                        .padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("▶ 재생", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = HextechColors.CosmicCyan)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(HextechColors.SurfaceDark)
+                                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(7.dp))
+                                        .clickable { onShareVoiceRecording(rec) }
+                                        .padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("공유", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(Color(0xFF2B141A))
+                                        .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
+                                        .clickable { onDeleteVoiceRecording(rec.id) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("✕", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
+                                }
+                            }
+                        }
+                    }
+
+                    if (voiceRecordings.size > 6) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(HextechColors.SurfaceElevated)
+                                .clickable { showAllRecordings = !showAllRecordings }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (showAllRecordings) "최근 6개만 보기 ▴" else "이전 녹음본 ${voiceRecordings.size - 6}개 더 보기 ▾",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = HextechColors.HextechGold
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
 
             Button(
                 onClick = {

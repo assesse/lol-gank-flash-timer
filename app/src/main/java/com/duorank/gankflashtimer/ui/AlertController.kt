@@ -180,6 +180,10 @@ class AlertController(context: Context) {
         return isMediaVolumeAudible()
     }
 
+    fun playRecordedClip(file: File): Boolean {
+        return file.exists() && file.length() > 44L && playAudioFile(file)
+    }
+
     private fun playAudioFile(file: File): Boolean {
         return runCatching {
             val mp = MediaPlayer().apply {
