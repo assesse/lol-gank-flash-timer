@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.duorank.gankflashtimer.domain.AdaptiveSpeechDetector
+import com.duorank.gankflashtimer.domain.VoiceSensitivity
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -22,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class GeminiAudioRecorder(
     context: Context,
     private val isTtsSpeaking: () -> Boolean,
+    private val sensitivityProvider: () -> VoiceSensitivity = { VoiceSensitivity.BALANCED },
     private val onStateChanged: (Boolean) -> Unit,
     private val onSpeechActiveChanged: (Boolean) -> Unit,
     private val onUtteranceCaptured: (ShortArray, Long) -> Unit,
@@ -140,7 +142,7 @@ class GeminiAudioRecorder(
 
                 val slice = if (read == frameSize) frame else frame.copyOf(read)
                 val wasSpeaking = detector.isSpeaking
-                val completed = detector.processFrame(slice)
+                val completed = detector.processFrame(slice, sensitivityProvider())
                 val nowSpeaking = detector.isSpeaking
 
                 if (!wasSpeaking && nowSpeaking) {

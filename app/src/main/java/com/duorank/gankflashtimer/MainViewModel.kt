@@ -44,6 +44,7 @@ import com.duorank.gankflashtimer.domain.TeamSide
 import com.duorank.gankflashtimer.domain.VoiceAction
 import com.duorank.gankflashtimer.domain.VoiceCommandParser
 import com.duorank.gankflashtimer.domain.VoiceLine
+import com.duorank.gankflashtimer.domain.VoiceSensitivity
 import com.duorank.gankflashtimer.domain.VoiceTone
 import com.duorank.gankflashtimer.ui.AlertController
 import kotlinx.coroutines.Dispatchers
@@ -998,6 +999,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 settings = it.settings.copy(voiceTone = tone),
                 voiceGenStatus = null
             )
+        }
+    }
+
+    fun setVoiceSensitivity(sensitivity: VoiceSensitivity) {
+        settingsStore.saveVoiceSensitivity(sensitivity)
+        _uiState.update {
+            it.copy(settings = it.settings.copy(voiceSensitivity = sensitivity))
         }
     }
 

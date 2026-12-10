@@ -29,6 +29,7 @@ import com.duorank.gankflashtimer.domain.TeamSide
 import com.duorank.gankflashtimer.domain.VoiceAction
 import com.duorank.gankflashtimer.domain.VoiceCommandParser
 import com.duorank.gankflashtimer.domain.VoiceLine
+import com.duorank.gankflashtimer.domain.VoiceSensitivity
 import com.duorank.gankflashtimer.ui.AlertController
 import com.duorank.gankflashtimer.ui.NoteSpec
 import org.junit.Assert.assertEquals
@@ -919,14 +920,26 @@ class DomainVerificationTest {
         )
         val audioClient = GeminiAudioCommandClient()
 
-        // 1. Blind STT format: non-speech returns empty cleanly
+        // 1. Blind/Glossary STT format: non-speech & non-clear_speech audio_type MUST return empty
         val noSpeech = audioClient.parseAudioCommandJson("""{"speech":false,"text":""}""", enemies)
         assertTrue(noSpeech.commands.isEmpty())
         assertEquals("", noSpeech.heardText)
 
-        // 2. Blind STT valid Korean transcriptions parse cleanly via VoiceCommandParser
-        val jgCall = audioClient.parseAudioCommandJson("""{"speech":true,"text":"정글 노플"}""", enemies)
+        val clicksSfx = audioClient.parseAudioCommandJson("""{"audio_type":"clicks_or_sfx","text":"정글 노플"}""", enemies)
+        assertTrue("Expected clicks_or_sfx to reject leaked text", clicksSfx.commands.isEmpty())
+
+        val noiseOnly = audioClient.parseAudioCommandJson("""{"audio_type":"noise_only","text":""}""", enemies)
+        assertTrue(noiseOnly.commands.isEmpty())
+
+        // 2. Clear speech Korean transcriptions + balanced phonetic variants parse cleanly via VoiceCommandParser
+        val jgCall = audioClient.parseAudioCommandJson("""{"audio_type":"clear_speech","text":"정글 노플"}""", enemies)
         assertEquals(listOf(EnemyRole.JG to VoiceAction.FLASH_DOWN), jgCall.commands.map { it.role to it.action })
+
+        val botLoCall = audioClient.parseAudioCommandJson("""{"audio_type":"clear_speech","text":"원딜 로플"}""", enemies)
+        assertEquals(listOf(EnemyRole.BOT to VoiceAction.FLASH_DOWN), botLoCall.commands.map { it.role to it.action })
+
+        val midUltGon = audioClient.parseAudioCommandJson("""{"audio_type":"clear_speech","text":"미드 노공"}""", enemies)
+        assertEquals(listOf(EnemyRole.MID to VoiceAction.ULT_DOWN), midUltGon.commands.map { it.role to it.action })
 
         val leonaCall = audioClient.parseAudioCommandJson("""{"speech":true,"text":"레오나 노플"}""", enemies)
         assertEquals(listOf(EnemyRole.SUP to VoiceAction.FLASH_DOWN), leonaCall.commands.map { it.role to it.action })
@@ -972,5 +985,25 @@ class DomainVerificationTest {
             detector.processFrame(frameHiss(400))?.let { motorCaptured = it }
         }
         assertNull("Pure 250Hz vibration motor hum (low ZCR) must be rejected by post-capture gate", motorCaptured)
+
+        // 5. VoiceSensitivity.HIGH captures soft speech (RMS 1000 over 350 floor) while STRICT rejects it
+        val softDetectorHigh = AdaptiveSpeechDetector()
+        val softDetectorStrict = AdaptiveSpeechDetector()
+        repeat(40) {
+            softDetectorHigh.processFrame(frameHiss(350), VoiceSensitivity.HIGH)
+            softDetectorStrict.processFrame(frameHiss(350), VoiceSensitivity.STRICT)
+        }
+        var capturedHigh: com.duorank.gankflashtimer.domain.CompletedUtterance? = null
+        var capturedStrict: com.duorank.gankflashtimer.domain.CompletedUtterance? = null
+        repeat(15) {
+            softDetectorHigh.processFrame(frameHiss(1000), VoiceSensitivity.HIGH)?.let { capturedHigh = it }
+            softDetectorStrict.processFrame(frameHiss(1000), VoiceSensitivity.STRICT)?.let { capturedStrict = it }
+        }
+        repeat(22) {
+            softDetectorHigh.processFrame(frameHiss(300), VoiceSensitivity.HIGH)?.let { capturedHigh = it }
+            softDetectorStrict.processFrame(frameHiss(300), VoiceSensitivity.STRICT)?.let { capturedStrict = it }
+        }
+        assertNotNull("Expected VoiceSensitivity.HIGH to capture softer speech (RMS 1000)", capturedHigh)
+        assertNull("Expected VoiceSensitivity.STRICT to reject softer speech (RMS 1000)", capturedStrict)
     }
 }

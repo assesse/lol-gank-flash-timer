@@ -2,6 +2,56 @@ package com.duorank.gankflashtimer.domain
 
 import kotlin.math.sqrt
 
+enum class VoiceSensitivity(
+    val labelKo: String,
+    val minOnsetRms: Double,
+    val minSustainRms: Double,
+    val onsetMultiplier: Double,
+    val sustainMultiplier: Double,
+    val minActiveSpeechFrames: Int,
+    val minClipRms: Double,
+    val minLoudFrameRms: Double,
+    val minLoudFrames: Int,
+    val minPeakToFloorRatio: Double
+) {
+    HIGH(
+        labelKo = "민감",
+        minOnsetRms = 650.0,
+        minSustainRms = 320.0,
+        onsetMultiplier = 2.05,
+        sustainMultiplier = 1.30,
+        minActiveSpeechFrames = 8,
+        minClipRms = 430.0,
+        minLoudFrameRms = 650.0,
+        minLoudFrames = 5,
+        minPeakToFloorRatio = 1.65
+    ),
+    BALANCED(
+        labelKo = "표준",
+        minOnsetRms = 900.0,
+        minSustainRms = 420.0,
+        onsetMultiplier = 2.25,
+        sustainMultiplier = 1.40,
+        minActiveSpeechFrames = 9,
+        minClipRms = 580.0,
+        minLoudFrameRms = 900.0,
+        minLoudFrames = 6,
+        minPeakToFloorRatio = 1.85
+    ),
+    STRICT(
+        labelKo = "엄격(PC방)",
+        minOnsetRms = 1200.0,
+        minSustainRms = 600.0,
+        onsetMultiplier = 2.50,
+        sustainMultiplier = 1.55,
+        minActiveSpeechFrames = 11,
+        minClipRms = 850.0,
+        minLoudFrameRms = 1150.0,
+        minLoudFrames = 8,
+        minPeakToFloorRatio = 2.10
+    )
+}
+
 data class CompletedUtterance(
     val pcmSamples: ShortArray,
     val durationMs: Long
@@ -45,11 +95,14 @@ class AdaptiveSpeechDetector(
         totalSpeechFrames = 0
     }
 
-    fun processFrame(frame: ShortArray): CompletedUtterance? {
+    fun processFrame(
+        frame: ShortArray,
+        sensitivity: VoiceSensitivity = VoiceSensitivity.BALANCED
+    ): CompletedUtterance? {
         if (frame.isEmpty()) return null
         val rms = computeRms(frame)
-        val onsetThreshold = maxOf(MIN_ONSET_RMS, noiseFloorRms * ONSET_MULTIPLIER)
-        val sustainThreshold = maxOf(MIN_SUSTAIN_RMS, noiseFloorRms * SUSTAIN_MULTIPLIER)
+        val onsetThreshold = maxOf(sensitivity.minOnsetRms, noiseFloorRms * sensitivity.onsetMultiplier)
+        val sustainThreshold = maxOf(sensitivity.minSustainRms, noiseFloorRms * sensitivity.sustainMultiplier)
 
         if (!isSpeaking) {
             pushPreRoll(frame)
@@ -89,9 +142,9 @@ class AdaptiveSpeechDetector(
         val reachedEnd = quietStreak >= END_SILENCE_FRAMES || totalSpeechFrames >= MAX_CAPTURE_FRAMES
         if (!reachedEnd) return null
 
-        val valid = activeSpeechFrames >= MIN_ACTIVE_SPEECH_FRAMES
+        val valid = activeSpeechFrames >= sensitivity.minActiveSpeechFrames
         val arr = if (valid) ShortArray(capturedSamples.size) { capturedSamples[it] } else null
-        val qualityPassed = arr != null && passesPostCaptureQualityGate(arr, noiseFloorRms)
+        val qualityPassed = arr != null && passesPostCaptureQualityGate(arr, noiseFloorRms, sensitivity)
         lastDropWasTooShort = !(valid && qualityPassed)
         val out = if (arr != null && qualityPassed) {
             val durationMs = (arr.size * 1000L) / sampleRate
@@ -104,12 +157,17 @@ class AdaptiveSpeechDetector(
         return out
     }
 
-    private fun passesPostCaptureQualityGate(samples: ShortArray, noiseFloorRms: Double): Boolean {
-        if (samples.size < frameSize * MIN_LOUD_FRAMES) return false
+    private fun passesPostCaptureQualityGate(
+        samples: ShortArray,
+        noiseFloorRms: Double,
+        sensitivity: VoiceSensitivity
+    ): Boolean {
+        if (samples.size < frameSize * sensitivity.minLoudFrames) return false
         val clipRms = computeRms(samples)
-        if (clipRms < MIN_CLIP_RMS) return false
+        if (clipRms < sensitivity.minClipRms) return false
 
-        val loudFrameThreshold = maxOf(MIN_LOUD_FRAME_RMS, noiseFloorRms * LOUD_FRAME_NOISE_MULT)
+        val loudFrameThreshold = maxOf(sensitivity.minLoudFrameRms, noiseFloorRms * LOUD_FRAME_NOISE_MULT)
+        var maxFrameRms = 0.0
         var loudFrames = 0
         var loudZcrSum = 0.0
         var pos = 0
@@ -127,13 +185,16 @@ class AdaptiveSpeechDetector(
                 prev = s
             }
             val fRms = sqrt(sumSq / frameSize)
+            if (fRms > maxFrameRms) maxFrameRms = fRms
             if (fRms >= loudFrameThreshold) {
                 loudFrames++
                 loudZcrSum += zc.toDouble() / frameSize.toDouble()
             }
             pos += frameSize
         }
-        if (loudFrames < MIN_LOUD_FRAMES) return false
+        if (loudFrames < sensitivity.minLoudFrames) return false
+        val peakToFloor = maxFrameRms / noiseFloorRms.coerceAtLeast(150.0)
+        if (peakToFloor < sensitivity.minPeakToFloorRatio) return false
         val avgLoudZcr = loudZcrSum / loudFrames.toDouble()
         return avgLoudZcr >= MIN_LOUD_ZCR
     }
@@ -162,17 +223,8 @@ class AdaptiveSpeechDetector(
         private const val ONSET_CONSECUTIVE_FRAMES = 4 // 80 ms sustained onset (ignores <60ms keyboard clicks)
         private const val END_SILENCE_FRAMES = 18 // 360 ms silence tail
         private const val MAX_CAPTURE_FRAMES = 200 // 4.0 s max single command clip
-        private const val MIN_ACTIVE_SPEECH_FRAMES = 11 // 220 ms active speech minimum (captures quick "정글 노플", filters brief noise)
 
-        private const val MIN_ONSET_RMS = 1150.0
-        private const val MIN_SUSTAIN_RMS = 600.0
-        private const val ONSET_MULTIPLIER = 2.45
-        private const val SUSTAIN_MULTIPLIER = 1.55
-
-        private const val MIN_CLIP_RMS = 850.0
-        private const val MIN_LOUD_FRAME_RMS = 1100.0
-        private const val LOUD_FRAME_NOISE_MULT = 1.9
-        private const val MIN_LOUD_FRAMES = 8
+        private const val LOUD_FRAME_NOISE_MULT = 1.75
         private const val MIN_LOUD_ZCR = 0.045
     }
 }

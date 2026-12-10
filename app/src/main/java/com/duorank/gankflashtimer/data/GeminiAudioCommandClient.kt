@@ -48,6 +48,7 @@ private data class AudioGenPart(
 )
 
 private data class AudioCommandJson(
+    @SerializedName("audio_type") val audioType: String? = null,
     @SerializedName("speech") val speech: Boolean? = null,
     @SerializedName("text") val text: String? = null,
     @SerializedName("heard") val heard: String? = null,
@@ -142,14 +143,30 @@ class GeminiAudioCommandClient {
         enemies: List<EnemySlot>,
         includeThinkingConfig: Boolean = true
     ): Result<AudioCommandResult> {
+        val activeChampNames = enemies
+            .mapNotNull { it.champion?.nameKo?.takeIf { n -> n.isNotBlank() } }
+            .distinct()
+            .joinToString(", ")
+            .ifBlank { "없음" }
+
         val prompt = """
-            You are a strict, literal Korean speech-to-text transcriber.
-            Transcribe ONLY clear, intelligible Korean human speech spoken to the microphone.
-            Do NOT guess, hallucinate, or invent words from keyboard clicks, mouse clicks, desk thumps, chimes, notification beeps, vibration buzz, game sound effects, music, or faint/unintelligible noise.
-            If there is NO clear intelligible Korean speech, return strictly:
-            {"speech":false,"text":""}
-            Otherwise return strictly:
-            {"speech":true,"text":"exact literal Korean words spoken"}
+            You are a Korean speech-to-text transcriber for a League of Legends player.
+            Step 1: Classify the audio strictly into "audio_type":
+            - "clear_speech": clear, intelligible Korean human voice spoken to the microphone
+            - "clicks_or_sfx": keyboard clicks, mouse clicks, chimes, beeps, vibration buzz, game SFX, music
+            - "noise_only": ambient hum, fan, breathing, silence
+            - "unclear_mumble": faint or unintelligible background chatter
+
+            Step 2:
+            - If audio_type is NOT "clear_speech", return strictly: {"audio_type":"<type>","text":""}
+            - If audio_type IS "clear_speech", transcribe literally what was spoken into "text".
+
+            Korean LoL spelling glossary (use ONLY when the speaker actually pronounces that word; NEVER invent or force these words from noise or ordinary talk):
+            - Terms: 노플, 노풀, 온플, 플, 점멸, 노궁, 온궁, 궁, 쿨감신, 용, 1용, 2용, 3용, 4용, 영혼, 장로, 바론, 탑, 정글, 미드, 원딜, 서폿
+            - Active enemy champions: $activeChampNames
+
+            Return strictly valid JSON:
+            {"audio_type":"clear_speech|clicks_or_sfx|noise_only|unclear_mumble","text":"exact Korean words or empty string"}
         """.trimIndent()
 
         val generationConfig = mutableMapOf<String, Any>(
@@ -218,7 +235,7 @@ class GeminiAudioCommandClient {
             val a = abs(s.toInt())
             if (a > maxAbs) maxAbs = a
         }
-        if (maxAbs !in 1200..20000) return pcmSamples
+        if (maxAbs !in 700..20000) return pcmSamples
         val gain = (22000.0 / maxAbs.toDouble()).coerceAtMost(6.0)
         return ShortArray(pcmSamples.size) { i ->
             (pcmSamples[i].toDouble() * gain).roundToInt()
@@ -264,7 +281,8 @@ class GeminiAudioCommandClient {
                 )
             }
 
-        if (parsed.speech == false) {
+        val audioType = parsed.audioType?.lowercase()?.trim()
+        if (parsed.speech == false || (audioType != null && audioType != "clear_speech")) {
             return AudioCommandResult(
                 heardText = "",
                 commands = emptyList(),

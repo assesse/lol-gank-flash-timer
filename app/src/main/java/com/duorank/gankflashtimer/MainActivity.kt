@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
         val recorder = GeminiAudioRecorder(
             context = this,
             isTtsSpeaking = { viewModel.isTtsSpeaking() },
+            sensitivityProvider = { viewModel.uiState.value.settings.voiceSensitivity },
             onStateChanged = viewModel::setVoiceListening,
             onSpeechActiveChanged = viewModel::setVoiceSpeechActive,
             onUtteranceCaptured = viewModel::handleCapturedAudioUtterance,
@@ -270,6 +271,7 @@ class MainActivity : ComponentActivity() {
                         voiceGenStatus = uiState.voiceGenStatus,
                         voiceRecordings = uiState.voiceRecordings,
                         onSelectVoiceTone = viewModel::setVoiceTone,
+                        onSelectVoiceSensitivity = viewModel::setVoiceSensitivity,
                         onGenerateGeminiVoices = viewModel::generateGeminiVoices,
                         onTestGemini = viewModel::testGeminiConnection,
                         onTestRiot = viewModel::testRiotConnection,

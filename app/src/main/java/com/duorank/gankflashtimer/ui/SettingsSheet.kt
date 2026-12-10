@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
 import com.duorank.gankflashtimer.data.AppSettings
 import com.duorank.gankflashtimer.data.VoiceRecordingEntry
+import com.duorank.gankflashtimer.domain.VoiceSensitivity
 import com.duorank.gankflashtimer.domain.VoiceTone
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -59,6 +60,7 @@ fun SettingsSheet(
     voiceGenStatus: String?,
     voiceRecordings: List<VoiceRecordingEntry>,
     onSelectVoiceTone: (VoiceTone) -> Unit,
+    onSelectVoiceSensitivity: (VoiceSensitivity) -> Unit,
     onGenerateGeminiVoices: (String, VoiceTone) -> Unit,
     onTestGemini: (String) -> Unit,
     onTestRiot: (String, String) -> Unit,
@@ -319,6 +321,53 @@ fun SettingsSheet(
                     color = if (voiceGenStatus.startsWith("✓")) HextechColors.SafeEmerald else HextechColors.TextSecondary
                 )
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Voice Sensitivity Selector (민감 / 표준 / 엄격(PC방))
+            Text(
+                text = "음성 포착 민감도 (환경 맞춤 설정)",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = HextechColors.TextSecondary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VoiceSensitivity.entries.forEach { sens ->
+                    val selected = settings.voiceSensitivity == sens
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (selected) HextechColors.CosmicCyan.copy(alpha = 0.20f)
+                                else HextechColors.SurfaceElevated
+                            )
+                            .border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) HextechColors.CosmicCyan else HextechColors.BorderSubtle,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable { onSelectVoiceSensitivity(sens) }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = sens.labelKo,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                            color = if (selected) HextechColors.CosmicCyan else HextechColors.TextPrimary
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "조용한 방은 민감, 일반 환경은 표준(권장), 시끄러운 PC방은 엄격(PC방)을 선택하세요.",
+                fontSize = 11.sp,
+                color = HextechColors.TextMuted
+            )
 
             Spacer(modifier = Modifier.height(6.dp))
 

@@ -3,6 +3,7 @@ package com.duorank.gankflashtimer.data
 import android.content.Context
 import com.duorank.gankflashtimer.domain.AlertMode
 import com.duorank.gankflashtimer.domain.TeamSide
+import com.duorank.gankflashtimer.domain.VoiceSensitivity
 import com.duorank.gankflashtimer.domain.VoiceTone
 
 data class AppSettings(
@@ -14,7 +15,8 @@ data class AppSettings(
     val teamSide: TeamSide = TeamSide.BLUE,
     val alertMode: AlertMode = AlertMode.SOUND_VIBRATE,
     val voiceTone: VoiceTone = VoiceTone.FEMALE,
-    val autoSaveVoiceClips: Boolean = true
+    val autoSaveVoiceClips: Boolean = true,
+    val voiceSensitivity: VoiceSensitivity = VoiceSensitivity.BALANCED
 )
 
 class SettingsStore(context: Context) {
@@ -29,6 +31,7 @@ class SettingsStore(context: Context) {
         val sideName = prefs.getString(KEY_TEAM_SIDE, TeamSide.BLUE.name) ?: TeamSide.BLUE.name
         val alertName = prefs.getString(KEY_ALERT_MODE, AlertMode.SOUND_VIBRATE.name) ?: AlertMode.SOUND_VIBRATE.name
         val toneName = prefs.getString(KEY_VOICE_TONE, VoiceTone.FEMALE.name) ?: VoiceTone.FEMALE.name
+        val sensName = prefs.getString(KEY_VOICE_SENSITIVITY, VoiceSensitivity.BALANCED.name) ?: VoiceSensitivity.BALANCED.name
 
         return AppSettings(
             geminiApiKey = prefs.getString(KEY_GEMINI_API_KEY, "") ?: "",
@@ -39,7 +42,8 @@ class SettingsStore(context: Context) {
             teamSide = runCatching { TeamSide.valueOf(sideName) }.getOrDefault(TeamSide.BLUE),
             alertMode = runCatching { AlertMode.valueOf(alertName) }.getOrDefault(AlertMode.SOUND_VIBRATE),
             voiceTone = runCatching { VoiceTone.valueOf(toneName) }.getOrDefault(VoiceTone.FEMALE),
-            autoSaveVoiceClips = prefs.getBoolean(KEY_AUTO_SAVE_VOICE_CLIPS, true)
+            autoSaveVoiceClips = prefs.getBoolean(KEY_AUTO_SAVE_VOICE_CLIPS, true),
+            voiceSensitivity = runCatching { VoiceSensitivity.valueOf(sensName) }.getOrDefault(VoiceSensitivity.BALANCED)
         )
     }
 
@@ -75,6 +79,10 @@ class SettingsStore(context: Context) {
         prefs.edit().putBoolean(KEY_AUTO_SAVE_VOICE_CLIPS, enabled).apply()
     }
 
+    fun saveVoiceSensitivity(sensitivity: VoiceSensitivity) {
+        prefs.edit().putString(KEY_VOICE_SENSITIVITY, sensitivity.name).apply()
+    }
+
     companion object {
         const val DEFAULT_RIOT_API_KEY = ""
 
@@ -87,5 +95,6 @@ class SettingsStore(context: Context) {
         private const val KEY_ALERT_MODE = "alert_mode"
         private const val KEY_VOICE_TONE = "voice_tone"
         private const val KEY_AUTO_SAVE_VOICE_CLIPS = "auto_save_voice_clips"
+        private const val KEY_VOICE_SENSITIVITY = "voice_sensitivity"
     }
 }
