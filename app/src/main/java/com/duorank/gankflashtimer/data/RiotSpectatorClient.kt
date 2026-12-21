@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class RiotApiAuthException(
@@ -21,11 +22,23 @@ class RiotApiAuthException(
     message: String
 ) : IllegalStateException(message)
 
+class RiotRateLimitException(
+    val retryAfterSec: Int?,
+    message: String
+) : IllegalStateException(message)
+
+sealed class LiveMatchProbeResult {
+    data class Active(val match: LiveMatchResult) : LiveMatchProbeResult()
+    data object NotInGame : LiveMatchProbeResult()
+}
+
 data class LiveMatchResult(
     val ourTeamSide: TeamSide,
     val enemies: List<EnemySlot>,
     val gameLengthSec: Int,
-    val enemyJungler: Champion?
+    val enemyJungler: Champion?,
+    val gameId: Long = 0L,
+    val gameStartTimeMs: Long = 0L
 )
 
 private data class RiotAccountDto(
@@ -35,6 +48,8 @@ private data class RiotAccountDto(
 )
 
 private data class SpectatorGameDto(
+    @SerializedName("gameId") val gameId: Long? = null,
+    @SerializedName("gameStartTime") val gameStartTime: Long? = null,
     @SerializedName("gameLength") val gameLength: Int? = null,
     @SerializedName("participants") val participants: List<SpectatorParticipantDto>? = null
 )
@@ -57,10 +72,15 @@ private data class SpectatorPerksDto(
 
 class RiotSpectatorClient {
     private val gson = Gson()
+    private val puuidCache = ConcurrentHashMap<String, String>()
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
+
+    fun clearPuuidCache() {
+        puuidCache.clear()
+    }
 
     suspend fun verifyApiKey(riotApiKey: String, platform: String = "kr"): Result<String> = withContext(Dispatchers.IO) {
         val cleanKey = riotApiKey.trim()
@@ -89,12 +109,12 @@ class RiotSpectatorClient {
         }
     }
 
-    suspend fun fetchLiveMatch(
+    suspend fun probeLiveMatch(
         riotApiKey: String,
         riotId: String,
         platform: String = "kr",
         champions: List<Champion>
-    ): Result<LiveMatchResult> = withContext(Dispatchers.IO) {
+    ): Result<LiveMatchProbeResult> = withContext(Dispatchers.IO) {
         val cleanKey = riotApiKey.trim()
         if (cleanKey.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("Riot API 키가 없습니다."))
@@ -104,29 +124,36 @@ class RiotSpectatorClient {
 
         val cleanPlatform = platform.trim().lowercase().ifEmpty { "kr" }
         val cluster = regionalClusterFor(cleanPlatform)
+        val cacheKey = "$cleanPlatform|${gameName.lowercase()}#${tagLine.lowercase()}"
 
         runCatching {
-            val encodedName = encodePathSegment(gameName)
-            val encodedTag = encodePathSegment(tagLine)
-            val acctUrl = "https://$cluster.api.riotgames.com/riot/account/v1/accounts/by-riot-id/$encodedName/$encodedTag"
-            val acctReq = Request.Builder()
-                .url(acctUrl)
-                .header("X-Riot-Token", cleanKey)
-                .get()
-                .build()
+            val puuid = puuidCache[cacheKey] ?: run {
+                val encodedName = encodePathSegment(gameName)
+                val encodedTag = encodePathSegment(tagLine)
+                val acctUrl = "https://$cluster.api.riotgames.com/riot/account/v1/accounts/by-riot-id/$encodedName/$encodedTag"
+                val acctReq = Request.Builder()
+                    .url(acctUrl)
+                    .header("X-Riot-Token", cleanKey)
+                    .get()
+                    .build()
 
-            val puuid = client.newCall(acctReq).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                when (resp.code) {
-                    200 -> gson.fromJson(body, RiotAccountDto::class.java)?.puuid
-                        ?: throw IllegalStateException("PUUID를 찾을 수 없습니다.")
-                    401, 403 -> throw RiotApiAuthException(
-                        resp.code,
-                        "Riot API 키 만료/오류 (HTTP ${resp.code})"
-                    )
-                    404 -> throw IllegalStateException("소환사 '$gameName#$tagLine'을(를) 찾을 수 없습니다.")
-                    429 -> throw IllegalStateException("Riot API 요청 한도 초과 (429)")
-                    else -> throw IllegalStateException("계정 조회 실패 (HTTP ${resp.code})")
+                client.newCall(acctReq).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    when (resp.code) {
+                        200 -> gson.fromJson(body, RiotAccountDto::class.java)?.puuid
+                            ?.also { resolved -> puuidCache[cacheKey] = resolved }
+                            ?: throw IllegalStateException("PUUID를 찾을 수 없습니다.")
+                        401, 403 -> throw RiotApiAuthException(
+                            resp.code,
+                            "Riot API 키 만료/오류 (HTTP ${resp.code})"
+                        )
+                        404 -> throw IllegalStateException("소환사 '$gameName#$tagLine'을(를) 찾을 수 없습니다.")
+                        429 -> throw RiotRateLimitException(
+                            resp.header("Retry-After")?.toIntOrNull(),
+                            "Riot API 요청 한도 초과 (429)"
+                        )
+                        else -> throw IllegalStateException("계정 조회 실패 (HTTP ${resp.code})")
+                    }
                 }
             }
 
@@ -140,15 +167,34 @@ class RiotSpectatorClient {
             client.newCall(specReq).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 when (resp.code) {
-                    200 -> parseSpectatorJson(body, puuid, champions)
+                    200 -> LiveMatchProbeResult.Active(parseSpectatorJson(body, puuid, champions))
                     401, 403 -> throw RiotApiAuthException(
                         resp.code,
                         "Riot API 키 만료/오류 (HTTP ${resp.code})"
                     )
-                    404 -> throw IllegalStateException("현재 진행 중인 게임이 없습니다 (로딩 진입 후 재시도).")
-                    429 -> throw IllegalStateException("Riot API 요청 한도 초과 (429)")
+                    404 -> LiveMatchProbeResult.NotInGame
+                    429 -> throw RiotRateLimitException(
+                        resp.header("Retry-After")?.toIntOrNull(),
+                        "Riot API 요청 한도 초과 (429)"
+                    )
                     else -> throw IllegalStateException("실시간 게임 조회 실패 (HTTP ${resp.code})")
                 }
+            }
+        }
+    }
+
+    suspend fun fetchLiveMatch(
+        riotApiKey: String,
+        riotId: String,
+        platform: String = "kr",
+        champions: List<Champion>
+    ): Result<LiveMatchResult> {
+        return probeLiveMatch(riotApiKey, riotId, platform, champions).mapCatching { probe ->
+            when (probe) {
+                is LiveMatchProbeResult.Active -> probe.match
+                LiveMatchProbeResult.NotInGame -> throw IllegalStateException(
+                    "현재 진행 중인 게임이 없습니다 (로딩 진입 후 재시도)."
+                )
             }
         }
     }
@@ -215,7 +261,9 @@ class RiotSpectatorClient {
             ourTeamSide = ourTeamSide,
             enemies = orderedEnemies,
             gameLengthSec = (dto.gameLength ?: 0).coerceAtLeast(0),
-            enemyJungler = enemyJungler
+            enemyJungler = enemyJungler,
+            gameId = dto.gameId ?: 0L,
+            gameStartTimeMs = dto.gameStartTime ?: 0L
         )
     }
 

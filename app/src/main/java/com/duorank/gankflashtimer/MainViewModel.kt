@@ -14,7 +14,10 @@ import com.duorank.gankflashtimer.data.GeminiQuotaOrBillingException
 import com.duorank.gankflashtimer.data.GeminiTtsClient
 import com.duorank.gankflashtimer.data.GeminiVisionClient
 import com.duorank.gankflashtimer.data.LoadingScanResult
+import com.duorank.gankflashtimer.data.LiveMatchProbeResult
+import com.duorank.gankflashtimer.data.LiveMatchResult
 import com.duorank.gankflashtimer.data.RiotApiAuthException
+import com.duorank.gankflashtimer.data.RiotRateLimitException
 import com.duorank.gankflashtimer.data.RiotSpectatorClient
 import com.duorank.gankflashtimer.data.ScannedPlayer
 import com.duorank.gankflashtimer.data.SettingsStore
@@ -37,6 +40,7 @@ import com.duorank.gankflashtimer.domain.JungleDatabase
 import com.duorank.gankflashtimer.domain.JungleTrackerEngine
 import com.duorank.gankflashtimer.domain.JungleTrackerState
 import com.duorank.gankflashtimer.domain.KoreanSearch
+import com.duorank.gankflashtimer.domain.MatchAutoSyncPolicy
 import com.duorank.gankflashtimer.domain.ObjectiveBriefingMatch
 import com.duorank.gankflashtimer.domain.ObjectiveState
 import com.duorank.gankflashtimer.domain.ObjectiveTeam
@@ -114,6 +118,7 @@ data class MainUiState(
     val isWaitingRiotActivation: Boolean = false,
     val riotActivationElapsedSec: Int = 0,
     val isRiotKeyExpiredError: Boolean = false,
+    val isAutoWatchActive: Boolean = false,
 
     // Voice Command & TTS Generation State
     val isVoiceListening: Boolean = false,
@@ -195,6 +200,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var inFlightVoiceAnalyses: Int = 0
     private var riotActivationJob: Job? = null
 
+    // Riot Spectator-v5 automatic match lifecycle sync state
+    private var isAppInForeground: Boolean = true
+    private var autoSyncJob: Job? = null
+    private var activeGameId: Long? = null
+    private var activeGameBoundAtElapsedMs: Long = 0L
+    private var dismissedGameId: Long? = null
+    private var hasClockAutoSynced: Boolean = false
+    private var isClockManuallyAdjusted: Boolean = false
+    private var loadingClockSyncAttempts: Int = 0
+    private var consecutiveNotFoundCount: Int = 0
+
     fun isTtsSpeaking(): Boolean = alertController.isTtsSpeaking
 
     fun setOnTtsSpeakingChanged(listener: ((Boolean) -> Unit)?) {
@@ -224,6 +240,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         checkForAppUpdate(manual = false)
+        restartAutoSyncLoop()
     }
 
     private fun probeRiotKeyOnStartup(riotKey: String, platform: String, updatedAtMs: Long) {
@@ -250,6 +267,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ) {
                         cur.copy(
                             isRiotKeyExpiredError = true,
+                            isAutoWatchActive = false,
                             scanErrorBanner = "Riot API 키가 만료되었습니다. 아래 버튼으로 바로 갱신하세요.",
                             riotTestStatus = "Riot API 키가 만료되었습니다 (HTTP ${err.statusCode})."
                         )
@@ -257,6 +275,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         cur
                     }
                 }
+                autoSyncJob?.cancel()
+                autoSyncJob = null
+            } else {
+                restartAutoSyncLoop()
             }
         }
     }
@@ -705,7 +727,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAppForeground(inForeground: Boolean) {
+        if (isAppInForeground == inForeground) return
+        isAppInForeground = inForeground
+        restartAutoSyncLoop()
+    }
+
+    fun setAutoDetectMatch(enabled: Boolean) {
+        settingsStore.saveAutoDetectMatch(enabled)
+        _uiState.update {
+            it.copy(settings = it.settings.copy(autoDetectMatch = enabled))
+        }
+        restartAutoSyncLoop()
+    }
+
     fun startGame() {
+        dismissedGameId = null
         lastAlertLevel = GankAlertLevel.SAFE
         firedMilestones.clear()
         firedObjectiveBriefings.clear()
@@ -713,9 +750,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         announcedUpEventIds.clear()
         announcedUltUpEventIds.clear()
         _uiState.update { it.copy(screen = AppScreen.IN_GAME) }
+        restartAutoSyncLoop()
     }
 
     fun backToSetup() {
+        dismissedGameId = activeGameId
+        activeGameId = null
+        activeGameBoundAtElapsedMs = 0L
+        hasClockAutoSynced = false
+        isClockManuallyAdjusted = false
+        loadingClockSyncAttempts = 0
+        consecutiveNotFoundCount = 0
         _uiState.update {
             it.copy(
                 screen = AppScreen.SETUP,
@@ -725,9 +770,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 lastVoiceFeedback = null
             )
         }
+        restartAutoSyncLoop()
     }
 
     fun toggleGameClock() {
+        isClockManuallyAdjusted = true
         val now = SystemClock.elapsedRealtime()
         _uiState.update { st ->
             if (st.isGameClockRunning) {
@@ -744,6 +791,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun adjustGameClock(deltaSec: Int) {
+        isClockManuallyAdjusted = true
         val now = SystemClock.elapsedRealtime()
         _uiState.update { st ->
             val next = (st.gameTimeSec + deltaSec).coerceAtLeast(0)
@@ -762,6 +810,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncGameClockTo55() {
+        isClockManuallyAdjusted = true
         val now = SystemClock.elapsedRealtime()
         gameClockBaseSec = JungleDatabase.CAMP_SPAWN_SEC
         gameClockAnchorElapsedMs = now
@@ -780,6 +829,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetGameClock() {
+        isClockManuallyAdjusted = true
         val now = SystemClock.elapsedRealtime()
         gameClockBaseSec = 0
         gameClockAnchorElapsedMs = now
@@ -1624,7 +1674,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val (accounts, active) = RiotAccountProfiles.addAccount(cur.riotAccounts, norm)
         settingsStore.saveRiotAccounts(accounts, active ?: norm)
         val reloaded = settingsStore.load()
+        dismissedGameId = null
+        activeGameId = null
+        hasClockAutoSynced = false
+        isClockManuallyAdjusted = false
+        consecutiveNotFoundCount = 0
         _uiState.update { it.copy(settings = reloaded, isRiotKeyExpiredError = it.isRiotKeyExpiredError) }
+        restartAutoSyncLoop()
     }
 
     fun addRiotAccount(rawRiotId: String): Boolean {
@@ -1633,7 +1689,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (added == null) return false
         settingsStore.saveRiotAccounts(accounts, added)
         val reloaded = settingsStore.load()
+        dismissedGameId = null
+        activeGameId = null
+        hasClockAutoSynced = false
+        isClockManuallyAdjusted = false
+        consecutiveNotFoundCount = 0
         _uiState.update { it.copy(settings = reloaded) }
+        restartAutoSyncLoop()
         return true
     }
 
@@ -1642,7 +1704,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val (remaining, nextActive) = RiotAccountProfiles.removeAccount(cur.riotAccounts, riotId, cur.myRiotId)
         settingsStore.saveRiotAccounts(remaining, nextActive)
         val reloaded = settingsStore.load()
+        dismissedGameId = null
+        activeGameId = null
+        consecutiveNotFoundCount = 0
         _uiState.update { it.copy(settings = reloaded) }
+        restartAutoSyncLoop()
     }
 
     fun saveSettings(
@@ -1654,11 +1720,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val prevSettings = _uiState.value.settings
         val riotKeyChanged = riotApiKey.trim() != prevSettings.riotApiKey.trim()
+        val riotIdChanged = myRiotId.trim() != prevSettings.myRiotId.trim()
+        val platformChanged = riotPlatform.trim().lowercase() != prevSettings.riotPlatform.trim().lowercase()
         settingsStore.saveApiSettings(geminiApiKey, geminiModel, riotApiKey, myRiotId, riotPlatform)
         val reloaded = settingsStore.load()
         if (riotKeyChanged) {
             riotActivationJob?.cancel()
             riotActivationJob = null
+        }
+        if (riotIdChanged || platformChanged) {
+            riotClient.clearPuuidCache()
+            dismissedGameId = null
+            activeGameId = null
+            consecutiveNotFoundCount = 0
         }
         _uiState.update {
             it.copy(
@@ -1674,6 +1748,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (reloaded.geminiApiKey.isNotBlank()) {
             probeGeminiOnStartup(reloaded.geminiApiKey, reloaded.geminiModel)
         }
+        restartAutoSyncLoop()
     }
 
     fun applyRenewedRiotApiKey(rawKey: String) {
@@ -1688,11 +1763,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 riotActivationElapsedSec = 0,
                 isTestingRiot = false,
                 isRiotKeyExpiredError = false,
+                isAutoWatchActive = false,
                 riotTestStatus = "새 Riot 키 저장 완료 · 서버 반영 대기 중 (보통 1~2분 소요)...",
                 scanStatusBanner = "새 Riot 키 저장 완료 · 서버 반영 확인 중 (보통 1~2분 소요)...",
                 scanErrorBanner = null
             )
         }
+        restartAutoSyncLoop()
         startRiotKeyActivationWatch(cleanKey, reloaded.riotPlatform)
     }
 
@@ -1717,6 +1794,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             scanErrorBanner = null
                         )
                     }
+                    restartAutoSyncLoop()
                     return@launch
                 }
 
@@ -1807,6 +1885,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             riotTestStatus = msg
                         )
                     }
+                    restartAutoSyncLoop()
                 },
                 onFailure = { e ->
                     val cur = _uiState.value
@@ -1987,7 +2066,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess = { live ->
                     riotActivationJob?.cancel()
                     riotActivationJob = null
-                    applyLiveMatchResult(live, preserveExistingRoleOrder = false)
+                    val curScreen = _uiState.value.screen
+                    if (curScreen == AppScreen.SETUP && live.gameId > 0L) {
+                        dismissedGameId = live.gameId
+                    }
+                    applyLiveMatchResult(
+                        live = live,
+                        preserveExistingRoleOrder = false,
+                        allowAutoStartClock = curScreen == AppScreen.IN_GAME
+                    )
                     _uiState.update {
                         it.copy(
                             isScanning = false,
@@ -1997,6 +2084,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             scanStatusBanner = "Riot 실시간 연동 완료 · 우통 100% 확정 ✓"
                         )
                     }
+                    restartAutoSyncLoop()
                 },
                 onFailure = { e ->
                     val cur = _uiState.value
@@ -2047,18 +2135,349 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun restartAutoSyncLoop() {
+        autoSyncJob?.cancel()
+        autoSyncJob = null
+
+        val st = _uiState.value
+        val canWatch = isAppInForeground &&
+            st.settings.autoDetectMatch &&
+            st.settings.riotApiKey.isNotBlank() &&
+            st.settings.myRiotId.isNotBlank() &&
+            !st.isWaitingRiotActivation &&
+            !st.isRiotKeyExpiredError
+
+        if (!canWatch) {
+            if (st.isAutoWatchActive) {
+                _uiState.update { it.copy(isAutoWatchActive = false) }
+            }
+            return
+        }
+
+        // Never auto-kick manual/offline IN_GAME sessions without a bound Riot gameId
+        if (st.screen == AppScreen.IN_GAME && activeGameId == null) {
+            if (st.isAutoWatchActive) {
+                _uiState.update { it.copy(isAutoWatchActive = false) }
+            }
+            return
+        }
+
+        _uiState.update { it.copy(isAutoWatchActive = true) }
+
+        autoSyncJob = viewModelScope.launch {
+            var firstSetupTick = true
+            while (isActive) {
+                val cur = _uiState.value
+                if (!isAppInForeground ||
+                    !cur.settings.autoDetectMatch ||
+                    cur.settings.riotApiKey.isBlank() ||
+                    cur.settings.myRiotId.isBlank() ||
+                    cur.isWaitingRiotActivation ||
+                    cur.isRiotKeyExpiredError
+                ) {
+                    _uiState.update { it.copy(isAutoWatchActive = false) }
+                    return@launch
+                }
+
+                if (cur.screen == AppScreen.SETUP) {
+                    if (firstSetupTick) {
+                        firstSetupTick = false
+                        delay(1500L)
+                    } else {
+                        delay(MatchAutoSyncPolicy.SETUP_POLL_INTERVAL_SEC * 1000L)
+                    }
+
+                    val check = _uiState.value
+                    if (!isAppInForeground || check.screen != AppScreen.SETUP || check.isScanning) {
+                        continue
+                    }
+
+                    val res = riotClient.probeLiveMatch(
+                        riotApiKey = check.settings.riotApiKey,
+                        riotId = check.settings.myRiotId,
+                        platform = check.settings.riotPlatform,
+                        champions = check.allChampions
+                    )
+                    res.fold(
+                        onSuccess = { probe ->
+                            when (probe) {
+                                is LiveMatchProbeResult.Active -> {
+                                    val live = probe.match
+                                    if (MatchAutoSyncPolicy.shouldAutoEnterMatch(live.gameId, dismissedGameId)) {
+                                        val est = MatchAutoSyncPolicy.estimateGameTimeSec(
+                                            gameStartTimeMs = live.gameStartTimeMs,
+                                            gameLengthSec = live.gameLengthSec,
+                                            nowEpochMs = System.currentTimeMillis()
+                                        )
+                                        val banner = if (est != null) {
+                                            "게임 시작 자동 감지 · 시간 ${FlashCalculator.formatClockMinSec(est)} 동기화"
+                                        } else {
+                                            "게임 로딩 감지 · 협곡 진입 시 시간 자동 동기화"
+                                        }
+                                        resetMatchStateForNewGame(live, banner)
+                                        firstSetupTick = false
+                                    }
+                                }
+                                LiveMatchProbeResult.NotInGame -> {
+                                    dismissedGameId = null
+                                }
+                            }
+                        },
+                        onFailure = { e ->
+                            when (e) {
+                                is RiotApiAuthException -> {
+                                    if (RiotKeyExtractor.isWithinPropagationWindow(check.settings.riotKeyUpdatedAtMs)) {
+                                        delay(15_000L)
+                                    } else {
+                                        _uiState.update {
+                                            it.copy(
+                                                isRiotKeyExpiredError = true,
+                                                isAutoWatchActive = false,
+                                                scanErrorBanner = "Riot API 키가 만료되었습니다. 갱신 후 자동 감지가 재개됩니다."
+                                            )
+                                        }
+                                        return@launch
+                                    }
+                                }
+                                is RiotRateLimitException -> {
+                                    val waitSec = (e.retryAfterSec ?: MatchAutoSyncPolicy.RATE_LIMIT_BACKOFF_SEC)
+                                        .coerceIn(15, 180)
+                                    delay(waitSec * 1000L)
+                                }
+                                else -> {
+                                    delay(MatchAutoSyncPolicy.TRANSIENT_ERROR_BACKOFF_SEC * 1000L)
+                                }
+                            }
+                        }
+                    )
+                } else {
+                    // IN_GAME: surrender/remake-aware end detection + loading->live clock sync
+                    if (activeGameId == null) {
+                        _uiState.update { it.copy(isAutoWatchActive = false) }
+                        return@launch
+                    }
+
+                    val wallElapsedSec = ((SystemClock.elapsedRealtime() - activeGameBoundAtElapsedMs) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(0)
+                    val effectiveElapsedSec = maxOf(cur.gameTimeSec, wallElapsedSec)
+                    val decision = MatchAutoSyncPolicy.nextInGamePoll(
+                        effectiveElapsedSec = effectiveElapsedSec,
+                        hasClockSynced = hasClockAutoSynced,
+                        isClockManuallyAdjusted = isClockManuallyAdjusted,
+                        loadingSyncAttempts = loadingClockSyncAttempts,
+                        consecutiveNotFoundCount = consecutiveNotFoundCount
+                    )
+                    delay(decision.delaySec * 1000L)
+
+                    val check = _uiState.value
+                    if (!isAppInForeground ||
+                        check.screen != AppScreen.IN_GAME ||
+                        activeGameId == null ||
+                        check.isScanning
+                    ) {
+                        continue
+                    }
+
+                    val res = riotClient.probeLiveMatch(
+                        riotApiKey = check.settings.riotApiKey,
+                        riotId = check.settings.myRiotId,
+                        platform = check.settings.riotPlatform,
+                        champions = check.allChampions
+                    )
+                    res.fold(
+                        onSuccess = { probe ->
+                            when (probe) {
+                                is LiveMatchProbeResult.Active -> {
+                                    val live = probe.match
+                                    consecutiveNotFoundCount = 0
+                                    if (live.gameId > 0L && activeGameId != null && live.gameId != activeGameId) {
+                                        resetMatchStateForNewGame(live, "새 게임 감지 · 라인업·시간 자동 갱신")
+                                    } else if (!hasClockAutoSynced && !isClockManuallyAdjusted) {
+                                        loadingClockSyncAttempts++
+                                        val est = MatchAutoSyncPolicy.estimateGameTimeSec(
+                                            gameStartTimeMs = live.gameStartTimeMs,
+                                            gameLengthSec = live.gameLengthSec,
+                                            nowEpochMs = System.currentTimeMillis()
+                                        )
+                                        if (est != null) {
+                                            val now = SystemClock.elapsedRealtime()
+                                            gameClockBaseSec = est
+                                            gameClockAnchorElapsedMs = now
+                                            hasClockAutoSynced = true
+                                            _uiState.update { stCur ->
+                                                stCur.copy(
+                                                    gameTimeSec = est,
+                                                    isGameClockRunning = true,
+                                                    trackerState = JungleTrackerEngine.evaluate(
+                                                        champion = stCur.enemyJungler,
+                                                        ourTeamSide = stCur.ourTeamSide,
+                                                        startSide = stCur.enemyStartSide,
+                                                        gameTimeSec = est
+                                                    )
+                                                )
+                                            }
+                                            showVoiceBanner(
+                                                "협곡 진입 감지 · 게임 시간 ${FlashCalculator.formatClockMinSec(est)} 동기화",
+                                                isError = false
+                                            )
+                                        }
+                                    }
+                                }
+                                LiveMatchProbeResult.NotInGame -> {
+                                    consecutiveNotFoundCount++
+                                    if (MatchAutoSyncPolicy.shouldConfirmGameEnded(consecutiveNotFoundCount)) {
+                                        handleAutoGameEnded()
+                                        firstSetupTick = false
+                                    }
+                                }
+                            }
+                        },
+                        onFailure = { e ->
+                            when (e) {
+                                is RiotApiAuthException -> {
+                                    _uiState.update {
+                                        it.copy(
+                                            isRiotKeyExpiredError = true,
+                                            isAutoWatchActive = false
+                                        )
+                                    }
+                                    return@launch
+                                }
+                                is RiotRateLimitException -> {
+                                    val waitSec = (e.retryAfterSec ?: MatchAutoSyncPolicy.RATE_LIMIT_BACKOFF_SEC)
+                                        .coerceIn(15, 180)
+                                    delay(waitSec * 1000L)
+                                }
+                                else -> {
+                                    delay(MatchAutoSyncPolicy.TRANSIENT_ERROR_BACKOFF_SEC * 1000L)
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun resetMatchStateForNewGame(live: LiveMatchResult, banner: String) {
+        val now = SystemClock.elapsedRealtime()
+        gameClockBaseSec = 0
+        gameClockAnchorElapsedMs = now
+        lastAlertLevel = GankAlertLevel.SAFE
+        firedMilestones.clear()
+        firedObjectiveBriefings.clear()
+        announced30sEventIds.clear()
+        announcedUpEventIds.clear()
+        announcedUltUpEventIds.clear()
+        isClockManuallyAdjusted = false
+        hasClockAutoSynced = false
+        loadingClockSyncAttempts = 0
+        consecutiveNotFoundCount = 0
+        dismissedGameId = null
+
+        _uiState.update { cur ->
+            cur.copy(
+                enemyStartSide = EnemyStartSide.UNKNOWN,
+                sightedZone = SightedZone.NONE,
+                sightedAtGameSec = 0,
+                gameTimeSec = 0,
+                isGameClockRunning = false,
+                objectives = ObjectiveState(),
+                scanErrorBanner = null
+            )
+        }
+        applyLiveMatchResult(
+            live = live,
+            preserveExistingRoleOrder = false,
+            allowAutoStartClock = true
+        )
+        _uiState.update { cur ->
+            cur.copy(
+                screen = AppScreen.IN_GAME,
+                scanStatusBanner = banner,
+                scanErrorBanner = null
+            )
+        }
+        alertController.triggerUiConfirm(_uiState.value.settings.alertMode)
+        showVoiceBanner(banner, isError = false)
+    }
+
+    private fun handleAutoGameEnded() {
+        val now = SystemClock.elapsedRealtime()
+        gameClockBaseSec = 0
+        gameClockAnchorElapsedMs = now
+        lastAlertLevel = GankAlertLevel.SAFE
+        firedMilestones.clear()
+        firedObjectiveBriefings.clear()
+        announced30sEventIds.clear()
+        announcedUpEventIds.clear()
+        announcedUltUpEventIds.clear()
+        activeGameId = null
+        activeGameBoundAtElapsedMs = 0L
+        dismissedGameId = null
+        hasClockAutoSynced = false
+        isClockManuallyAdjusted = false
+        loadingClockSyncAttempts = 0
+        consecutiveNotFoundCount = 0
+
+        val alertMode = _uiState.value.settings.alertMode
+        _uiState.update { cur ->
+            val blankEnemies = EnemyRole.entries.map { EnemySlot(role = it) }
+            cur.copy(
+                screen = AppScreen.SETUP,
+                enemies = blankEnemies,
+                lastScanResult = null,
+                enemyStartSide = EnemyStartSide.UNKNOWN,
+                sightedZone = SightedZone.NONE,
+                sightedAtGameSec = 0,
+                gameTimeSec = 0,
+                isGameClockRunning = false,
+                objectives = ObjectiveState(),
+                isVoiceListening = false,
+                isVoiceSpeechActive = false,
+                isAnalyzingVoice = false,
+                lastVoiceFeedback = null,
+                scanStatusBanner = "게임 종료 감지 · 다음 게임 시작 자동 대기 중",
+                scanErrorBanner = null,
+                trackerState = JungleTrackerEngine.evaluate(
+                    champion = null,
+                    ourTeamSide = cur.ourTeamSide,
+                    startSide = EnemyStartSide.UNKNOWN,
+                    gameTimeSec = 0
+                )
+            )
+        }
+        alertController.triggerUiConfirm(alertMode)
+    }
+
     private fun applyLiveMatchResult(
-        live: com.duorank.gankflashtimer.data.LiveMatchResult,
-        preserveExistingRoleOrder: Boolean = false
+        live: LiveMatchResult,
+        preserveExistingRoleOrder: Boolean = false,
+        allowAutoStartClock: Boolean = false
     ) {
         val now = SystemClock.elapsedRealtime()
         settingsStore.saveTeamSide(live.ourTeamSide)
-        if (live.gameLengthSec > 0 && !_uiState.value.isGameClockRunning && _uiState.value.gameTimeSec == 0) {
-            gameClockBaseSec = live.gameLengthSec
+        activeGameId = live.gameId.takeIf { it > 0L }
+        activeGameBoundAtElapsedMs = now
+
+        val estimatedSec = MatchAutoSyncPolicy.estimateGameTimeSec(
+            gameStartTimeMs = live.gameStartTimeMs,
+            gameLengthSec = live.gameLengthSec,
+            nowEpochMs = System.currentTimeMillis()
+        )
+        val shouldApplyClock = !isClockManuallyAdjusted && estimatedSec != null
+        if (shouldApplyClock) {
+            gameClockBaseSec = estimatedSec!!
             gameClockAnchorElapsedMs = now
+            hasClockAutoSynced = true
         }
         _uiState.update { cur ->
-            val nextTime = if (cur.gameTimeSec == 0 && live.gameLengthSec > 0) live.gameLengthSec else cur.gameTimeSec
+            val nextTime = if (shouldApplyClock) estimatedSec!! else cur.gameTimeSec
+            val nextRunning = when {
+                shouldApplyClock && allowAutoStartClock -> true
+                else -> cur.isGameClockRunning
+            }
 
             // If loading screen already placed champions in exact TOP/JG/MID/BOT/SUP order,
             // match Riot Spectator slots by championId to preserve lane positions while upgrading perks/spells.
@@ -2093,6 +2512,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 settings = cur.settings.copy(teamSide = live.ourTeamSide),
                 enemies = mergedEnemies,
                 gameTimeSec = nextTime,
+                isGameClockRunning = nextRunning,
                 trackerState = JungleTrackerEngine.evaluate(
                     champion = jgChamp,
                     ourTeamSide = live.ourTeamSide,
@@ -2155,6 +2575,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        autoSyncJob?.cancel()
         riotActivationJob?.cancel()
         alertController.release()
     }

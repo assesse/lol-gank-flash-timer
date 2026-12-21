@@ -273,7 +273,8 @@ class MainActivity : ComponentActivity() {
                                 reopenSettingsAfterRenewal = false
                                 showRiotRenewal = true
                             },
-                            onOpenUpdateDialog = viewModel::openUpdateDialog
+                            onOpenUpdateDialog = viewModel::openUpdateDialog,
+                            onToggleAutoDetectMatch = viewModel::setAutoDetectMatch
                         )
                     }
 
@@ -367,6 +368,7 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onToggleAutoSaveVoice = viewModel::setAutoSaveVoiceClips,
+                        onToggleAutoDetectMatch = viewModel::setAutoDetectMatch,
                         onPlayVoiceRecording = { rec ->
                             if (!viewModel.playVoiceRecording(rec)) {
                                 Toast.makeText(context, "녹음 파일을 재생할 수 없습니다.", Toast.LENGTH_SHORT).show()
@@ -563,6 +565,16 @@ class MainActivity : ComponentActivity() {
                 MediaStore.Images.Media.getBitmap(contentResolver, uri)
             }
         }.getOrNull()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.setAppForeground(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.setAppForeground(false)
     }
 
     override fun onPause() {

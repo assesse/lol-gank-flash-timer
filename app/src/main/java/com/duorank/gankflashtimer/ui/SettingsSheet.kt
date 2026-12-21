@@ -92,6 +92,7 @@ fun SettingsSheet(
     onOpenRiotKeyRenewal: () -> Unit,
     onTestAlertSound: (VoiceTone) -> Unit,
     onToggleAutoSaveVoice: (Boolean) -> Unit,
+    onToggleAutoDetectMatch: (Boolean) -> Unit,
     onPlayVoiceRecording: (VoiceRecordingEntry) -> Unit,
     onShareVoiceRecording: (VoiceRecordingEntry) -> Unit,
     onDeleteVoiceRecording: (String) -> Unit,
@@ -338,6 +339,56 @@ fun SettingsSheet(
                         .height(1.dp)
                         .background(HextechColors.BorderSubtle)
                 )
+
+                // Smart Riot auto start/clock/end detection toggle
+                val autoDetect = settings.autoDetectMatch
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(AppShapes.Control)
+                        .clickable { onToggleAutoDetectMatch(!autoDetect) }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "게임 자동 시작 · 시간 · 종료 감지",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HextechColors.TextPrimary
+                        )
+                        Text(
+                            text = "로딩 자동 진입 · 시간 동기화 · 리메이크(3:45)·서렌(15:20+) 구간만 종료 확인",
+                            fontSize = 10.sp,
+                            color = HextechColors.TextMuted,
+                            lineHeight = 14.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(AppShapes.Chip)
+                            .background(if (autoDetect) HextechColors.SafeBg else HextechColors.SurfaceElevated)
+                            .border(
+                                width = 1.dp,
+                                color = if (autoDetect) HextechColors.SafeEmerald else HextechColors.BorderSubtle,
+                                shape = AppShapes.Chip
+                            )
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (autoDetect) "ON" else "OFF",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (autoDetect) HextechColors.SafeEmerald else HextechColors.TextMuted
+                        )
+                    }
+                }
 
                 // Primary 1-tap Riot key renewal button
                 Button(

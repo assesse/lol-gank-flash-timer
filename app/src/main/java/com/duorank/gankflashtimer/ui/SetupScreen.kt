@@ -70,7 +70,8 @@ fun SetupScreen(
     onStartGame: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenRiotKeyRenewal: () -> Unit,
-    onOpenUpdateDialog: () -> Unit
+    onOpenUpdateDialog: () -> Unit,
+    onToggleAutoDetectMatch: (Boolean) -> Unit
 ) {
     var showRiotIdPrompt by remember { mutableStateOf(false) }
     var promptRiotId by remember(uiState.settings.myRiotId) { mutableStateOf(uiState.settings.myRiotId) }
@@ -317,6 +318,74 @@ fun SetupScreen(
                         color = HextechColors.HextechGold
                     )
                 }
+            }
+        }
+
+        // Slim 1-line Riot auto-detect status strip
+        Spacer(modifier = Modifier.height(6.dp))
+        val autoOn = uiState.settings.autoDetectMatch
+        val dotColor = when {
+            uiState.isAutoWatchActive -> HextechColors.SafeEmerald
+            !autoOn -> HextechColors.TextMuted
+            uiState.isRiotKeyExpiredError || uiState.settings.riotApiKey.isBlank() || uiState.settings.myRiotId.isBlank() -> HextechColors.WarningAmber
+            else -> HextechColors.TextMuted
+        }
+        val autoStatusText = when {
+            uiState.isAutoWatchActive -> "자동 감지 중 · 15초 간격 (${uiState.settings.myRiotId})"
+            !autoOn -> "게임 자동 시작·종료 감지 꺼짐"
+            uiState.isWaitingRiotActivation -> "Riot 키 반영 후 자동 감지 시작"
+            uiState.isRiotKeyExpiredError -> "자동 감지 정지 · Riot 키 만료"
+            else -> "자동 감지 대기 · 설정에서 Riot ID·키 입력"
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(AppShapes.Control)
+                .background(HextechColors.SurfaceCard)
+                .border(1.dp, HextechColors.BorderSubtle, AppShapes.Control)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+                Text(
+                    text = autoStatusText,
+                    fontSize = 11.sp,
+                    color = if (uiState.isAutoWatchActive) HextechColors.TextPrimary else HextechColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(AppShapes.Chip)
+                    .background(if (autoOn) HextechColors.SafeBg else HextechColors.SurfaceElevated)
+                    .border(
+                        width = 1.dp,
+                        color = if (autoOn) HextechColors.SafeEmerald else HextechColors.BorderSubtle,
+                        shape = AppShapes.Chip
+                    )
+                    .clickable { onToggleAutoDetectMatch(!autoOn) }
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (autoOn) "자동 ON" else "자동 OFF",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (autoOn) HextechColors.SafeEmerald else HextechColors.TextMuted
+                )
             }
         }
 

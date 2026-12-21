@@ -21,7 +21,8 @@ data class AppSettings(
     val alertMode: AlertMode = AlertMode.SOUND_VIBRATE,
     val voiceTone: VoiceTone = VoiceTone.FEMALE,
     val autoSaveVoiceClips: Boolean = true,
-    val voiceSensitivity: VoiceSensitivity = VoiceSensitivity.BALANCED
+    val voiceSensitivity: VoiceSensitivity = VoiceSensitivity.BALANCED,
+    val autoDetectMatch: Boolean = true
 )
 
 class SettingsStore(context: Context) {
@@ -62,7 +63,8 @@ class SettingsStore(context: Context) {
             alertMode = runCatching { AlertMode.valueOf(alertName) }.getOrDefault(AlertMode.SOUND_VIBRATE),
             voiceTone = runCatching { VoiceTone.valueOf(toneName) }.getOrDefault(VoiceTone.FEMALE),
             autoSaveVoiceClips = prefs.getBoolean(KEY_AUTO_SAVE_VOICE_CLIPS, true),
-            voiceSensitivity = runCatching { VoiceSensitivity.valueOf(sensName) }.getOrDefault(VoiceSensitivity.BALANCED)
+            voiceSensitivity = runCatching { VoiceSensitivity.valueOf(sensName) }.getOrDefault(VoiceSensitivity.BALANCED),
+            autoDetectMatch = prefs.getBoolean(KEY_AUTO_DETECT_MATCH, true)
         )
     }
 
@@ -137,6 +139,10 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_VOICE_SENSITIVITY, sensitivity.name).apply()
     }
 
+    fun saveAutoDetectMatch(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_DETECT_MATCH, enabled).apply()
+    }
+
     companion object {
         const val DEFAULT_RIOT_API_KEY = ""
 
@@ -152,5 +158,6 @@ class SettingsStore(context: Context) {
         private const val KEY_VOICE_TONE = "voice_tone"
         private const val KEY_AUTO_SAVE_VOICE_CLIPS = "auto_save_voice_clips"
         private const val KEY_VOICE_SENSITIVITY = "voice_sensitivity"
+        private const val KEY_AUTO_DETECT_MATCH = "auto_detect_match"
     }
 }
