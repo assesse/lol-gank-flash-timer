@@ -24,6 +24,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.duorank.gankflashtimer.BuildConfig
 import com.duorank.gankflashtimer.R
 import com.duorank.gankflashtimer.data.AppSettings
+import com.duorank.gankflashtimer.data.GeminiVisionClient
 import com.duorank.gankflashtimer.data.VoiceRecordingEntry
 import com.duorank.gankflashtimer.domain.AppReleaseInfo
 import com.duorank.gankflashtimer.domain.ChampionTierSnapshot
@@ -1092,21 +1095,165 @@ fun SettingsSheet(
                     colors = fieldColors
                 )
 
+                val presetList = GeminiVisionClient.RECOMMENDED_MODEL_PRESETS
+                val matchedPreset = presetList.firstOrNull {
+                    it.modelId.equals(geminiModel.trim(), ignoreCase = true)
+                }
+                var showModelMenu by remember { mutableStateOf(false) }
+                var isCustomModelMode by remember(geminiModel) {
+                    mutableStateOf(geminiModel.isNotBlank() && matchedPreset == null)
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
-                        value = geminiModel,
-                        onValueChange = { geminiModel = it },
-                        label = { Text("모델 (비우면 자동)") },
-                        placeholder = { Text("gemini-3.8-flash", color = HextechColors.TextMuted, fontSize = 12.sp) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        shape = AppShapes.Card,
-                        colors = fieldColors
-                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .clip(AppShapes.Card)
+                                .background(HextechColors.SurfaceElevated)
+                                .border(1.dp, HextechColors.BorderSubtle, AppShapes.Card)
+                                .clickable { showModelMenu = true }
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = "모델 선택",
+                                    fontSize = 9.sp,
+                                    color = HextechColors.TextMuted
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isCustomModelMode && geminiModel.isNotBlank() -> geminiModel
+                                            isCustomModelMode -> "직접 입력"
+                                            else -> matchedPreset?.labelKo ?: "자동 선택 (권장)"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = HextechColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val activeBadge = if (!isCustomModelMode) matchedPreset?.badgeKo else null
+                                    if (!activeBadge.isNullOrBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(AppShapes.Chip)
+                                                .background(HextechColors.CyanSurface)
+                                                .border(0.75.dp, HextechColors.CosmicCyan.copy(alpha = 0.5f), AppShapes.Chip)
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        ) {
+                                            Text(
+                                                text = activeBadge,
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = HextechColors.CosmicCyan,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Icon(
+                                painter = painterResource(R.drawable.ic_hex_chevron),
+                                contentDescription = null,
+                                tint = HextechColors.TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showModelMenu,
+                            onDismissRequest = { showModelMenu = false },
+                            modifier = Modifier
+                                .background(HextechColors.SurfaceDark)
+                                .border(1.dp, HextechColors.BorderStrong, AppShapes.Control)
+                        ) {
+                            presetList.forEach { preset ->
+                                val selected = !isCustomModelMode && preset.modelId.equals(geminiModel.trim(), ignoreCase = true)
+                                DropdownMenuItem(
+                                    text = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = preset.labelKo,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
+                                                    color = if (selected) HextechColors.HextechGold else HextechColors.TextPrimary
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(AppShapes.Chip)
+                                                        .background(if (selected) HextechColors.WarningBg else HextechColors.SurfaceElevated)
+                                                        .border(
+                                                            0.75.dp,
+                                                            if (selected) HextechColors.HextechGold.copy(alpha = 0.6f) else HextechColors.BorderSubtle,
+                                                            AppShapes.Chip
+                                                        )
+                                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                ) {
+                                                    Text(
+                                                        text = preset.badgeKo,
+                                                        fontSize = 8.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (selected) HextechColors.HextechGold else HextechColors.CosmicCyan
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = preset.descKo,
+                                                fontSize = 10.sp,
+                                                color = HextechColors.TextSecondary
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        isCustomModelMode = false
+                                        geminiModel = preset.modelId
+                                        showModelMenu = false
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(
+                                            text = "직접 입력",
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isCustomModelMode) FontWeight.ExtraBold else FontWeight.Bold,
+                                            color = if (isCustomModelMode) HextechColors.HextechGold else HextechColors.TextPrimary
+                                        )
+                                        Text(
+                                            text = "원하는 Gemini 모델 ID를 직접 기입",
+                                            fontSize = 10.sp,
+                                            color = HextechColors.TextSecondary
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    isCustomModelMode = true
+                                    showModelMenu = false
+                                }
+                            )
+                        }
+                    }
+
                     OutlinedButton(
                         onClick = { onTestGemini(geminiKey) },
                         enabled = !isTestingGemini && geminiKey.isNotBlank(),
@@ -1120,6 +1267,19 @@ fun SettingsSheet(
                             fontSize = 12.sp
                         )
                     }
+                }
+
+                AnimatedVisibility(visible = isCustomModelMode) {
+                    OutlinedTextField(
+                        value = geminiModel,
+                        onValueChange = { geminiModel = it },
+                        label = { Text("커스텀 모델 ID") },
+                        placeholder = { Text("gemini-2.5-flash", color = HextechColors.TextMuted, fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = AppShapes.Card,
+                        colors = fieldColors
+                    )
                 }
 
                 if (geminiTestStatus != null) {

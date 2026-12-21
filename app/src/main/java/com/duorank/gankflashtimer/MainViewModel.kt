@@ -154,7 +154,7 @@ data class MainUiState(
     val filteredChampions: List<Champion>
         get() = ChampionTierSorter.filterAndSort(
             allChampions = allChampions,
-            jungleOnly = championFilter == ChampionFilter.JUNGLE_PICKS,
+            jungleOnly = true,
             searchQuery = searchQuery,
             snapshot = tierSnapshot
         )
@@ -162,7 +162,7 @@ data class MainUiState(
     val tierGroups: List<ChampionTierGroup>
         get() = ChampionTierSorter.buildTierGroups(
             allChampions = allChampions,
-            jungleOnly = championFilter == ChampionFilter.JUNGLE_PICKS,
+            jungleOnly = true,
             searchQuery = searchQuery,
             snapshot = tierSnapshot
         )

@@ -36,6 +36,13 @@ data class LoadingScanResult(
     val redTeam: List<ScannedPlayer>
 )
 
+data class GeminiModelPreset(
+    val modelId: String,
+    val labelKo: String,
+    val badgeKo: String,
+    val descKo: String
+)
+
 private data class ModelsListResponse(
     @SerializedName("models") val models: List<ModelItem>? = null
 )
@@ -388,6 +395,39 @@ class GeminiVisionClient {
 
     companion object {
         const val FALLBACK_FLASH_MODEL = "gemini-2.5-flash"
+
+        val RECOMMENDED_MODEL_PRESETS: List<GeminiModelPreset> = listOf(
+            GeminiModelPreset(
+                modelId = "",
+                labelKo = "자동 선택 (권장)",
+                badgeKo = "균형",
+                descKo = "사용 가능한 최신 Flash 모델 자동 탐색"
+            ),
+            GeminiModelPreset(
+                modelId = "gemini-2.5-flash-lite",
+                labelKo = "Gemini 2.5 Flash-Lite",
+                badgeKo = "초저비용 · 최고속",
+                descKo = "가장 저렴하고 빠름 · 음성/로딩 일상용"
+            ),
+            GeminiModelPreset(
+                modelId = "gemini-2.5-flash",
+                labelKo = "Gemini 2.5 Flash",
+                badgeKo = "고정확 · 균형",
+                descKo = "음성/소음 판별 · 로딩 인식 정확도 최우선"
+            ),
+            GeminiModelPreset(
+                modelId = "gemini-2.0-flash",
+                labelKo = "Gemini 2.0 Flash",
+                badgeKo = "저비용 · 안정",
+                descKo = "빠른 응답과 안정적인 멀티모달 인식"
+            ),
+            GeminiModelPreset(
+                modelId = "gemini-2.0-flash-lite",
+                labelKo = "Gemini 2.0 Flash-Lite",
+                badgeKo = "최저가 · 초경량",
+                descKo = "최소 비용으로 빠르게 동작"
+            )
+        )
 
         private val LOADING_SCREEN_PROMPT = """
             Analyze this League of Legends 5v5 game loading screen photo.

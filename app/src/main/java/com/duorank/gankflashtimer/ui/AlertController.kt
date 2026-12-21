@@ -87,7 +87,7 @@ class AlertController(context: Context) {
                 if (status == TextToSpeech.SUCCESS) {
                     val engine = tts ?: return@TextToSpeech
                     val res = engine.setLanguage(Locale.KOREAN)
-                    engine.setSpeechRate(1.12f)
+                    engine.setSpeechRate(FALLBACK_TTS_SPEECH_RATE)
                     engine.setPitch(1.0f)
                     engine.setAudioAttributes(
                         AudioAttributes.Builder()
@@ -220,10 +220,10 @@ class AlertController(context: Context) {
     }
 
     fun playRecordedClip(file: File): Boolean {
-        return file.exists() && file.length() > 44L && playAudioFile(file)
+        return file.exists() && file.length() > 44L && playAudioFile(file, playbackSpeed = 1.0f)
     }
 
-    private fun playAudioFile(file: File): Boolean {
+    private fun playAudioFile(file: File, playbackSpeed: Float = ASSISTANT_PLAYBACK_SPEED): Boolean {
         return runCatching {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
@@ -235,12 +235,12 @@ class AlertController(context: Context) {
                 setDataSource(file.absolutePath)
                 prepare()
             }
-            startManagedPlayer(mp)
+            startManagedPlayer(mp, playbackSpeed)
             true
         }.getOrDefault(false)
     }
 
-    private fun playRawRes(resId: Int): Boolean {
+    private fun playRawRes(resId: Int, playbackSpeed: Float = ASSISTANT_PLAYBACK_SPEED): Boolean {
         return runCatching {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
@@ -255,12 +255,12 @@ class AlertController(context: Context) {
                 afd.close()
                 prepare()
             }
-            startManagedPlayer(mp)
+            startManagedPlayer(mp, playbackSpeed)
             true
         }.getOrDefault(false)
     }
 
-    private fun startManagedPlayer(mp: MediaPlayer) {
+    private fun startManagedPlayer(mp: MediaPlayer, playbackSpeed: Float = ASSISTANT_PLAYBACK_SPEED) {
         val released = AtomicBoolean(false)
         var staleReleased: AtomicBoolean? = null
         synchronized(playerLock) {
@@ -284,7 +284,7 @@ class AlertController(context: Context) {
             }
             runCatching { player.release() }
             if (released.compareAndSet(false, true)) {
-                endOutputMuteDelayed(400L)
+                endOutputMuteDelayed(300L)
             }
         }
         mp.setOnErrorListener { player, _, _ ->
@@ -302,6 +302,11 @@ class AlertController(context: Context) {
         }
         beginOutputMute()
         try {
+            if (playbackSpeed != 1.0f) {
+                runCatching {
+                    mp.playbackParams = mp.playbackParams.setSpeed(playbackSpeed)
+                }
+            }
             mp.start()
         } catch (t: Throwable) {
             if (released.compareAndSet(false, true)) {
@@ -558,6 +563,8 @@ class AlertController(context: Context) {
 
     companion object {
         const val SAMPLE_RATE = 44100
+        const val ASSISTANT_PLAYBACK_SPEED = 1.24f
+        const val FALLBACK_TTS_SPEECH_RATE = 1.32f
 
         /**
          * Pure PCM 16-bit mono waveform generator with raised-cosine fade-in/out envelope.
