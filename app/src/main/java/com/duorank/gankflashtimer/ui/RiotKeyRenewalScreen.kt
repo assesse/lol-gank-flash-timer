@@ -3,15 +3,24 @@ package com.duorank.gankflashtimer.ui
 import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.net.http.SslError
+import android.util.Log
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,11 +57,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.duorank.gankflashtimer.BuildConfig
 import com.duorank.gankflashtimer.domain.KeyCaptureDecision
 import com.duorank.gankflashtimer.domain.RiotKeyExtractor
 import com.duorank.gankflashtimer.domain.RiotPortalSnapshot
@@ -62,6 +75,7 @@ import kotlinx.coroutines.isActive
 private const val RIOT_PORTAL_URL = "https://developer.riotgames.com/"
 private const val RIOT_LOGIN_URL = "https://developer.riotgames.com/login"
 private const val RIOT_PORTAL_HOST = "developer.riotgames.com"
+private const val RIOT_LOG_TAG = "RiotWebView"
 
 private const val PROBE_RIOT_PORTAL_JS = """
 (function() {
@@ -224,6 +238,7 @@ fun RiotKeyRenewalScreen(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val latestSavedKey by rememberUpdatedState(currentSavedKey)
     val latestOnKeyCaptured by rememberUpdatedState(onKeyCaptured)
 
@@ -232,6 +247,7 @@ fun RiotKeyRenewalScreen(
     var loadProgress by remember { mutableIntStateOf(0) }
     var hasSubmitted by remember { mutableStateOf(false) }
     var hasAutoRedirectedToLogin by remember { mutableStateOf(false) }
+    var launchedExternalBrowser by remember { mutableStateOf(false) }
     var mobileCleanMode by remember { mutableStateOf(true) }
     var portalSnapshot by remember { mutableStateOf<RiotPortalSnapshot?>(null) }
     var initialPortalKey by remember { mutableStateOf<String?>(null) }
@@ -257,6 +273,20 @@ fun RiotKeyRenewalScreen(
         }.getOrNull()
     }
 
+    val openInChromeCustomTab: () -> Unit = {
+        launchedExternalBrowser = true
+        runCatching {
+            CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(RIOT_LOGIN_URL))
+        }.onFailure {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RIOT_LOGIN_URL)))
+            }.onFailure {
+                launchedExternalBrowser = false
+                Toast.makeText(context, "외부 브라우저를 열 수 없습니다.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     BackHandler {
         val wv = webViewRef
         if (wv != null && wv.canGoBack()) {
@@ -264,6 +294,28 @@ fun RiotKeyRenewalScreen(
         } else {
             onDismiss()
         }
+    }
+
+    // Auto-check clipboard when returning from Chrome Custom Tab
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && launchedExternalBrowser && !hasSubmitted) {
+                launchedExternalBrowser = false
+                val clipKey = RiotKeyExtractor.extractFirstKey(readClipboardText())
+                when (RiotKeyExtractor.decideClipboardCapture(clipKey, latestSavedKey)) {
+                    KeyCaptureDecision.AUTO_APPLY -> {
+                        if (clipKey != null) submitKey(clipKey)
+                    }
+                    KeyCaptureDecision.SAME_AS_SAVED -> {
+                        hintText = "복사한 키가 기존 키와 같습니다. 재발급 후 다시 복사해 주세요."
+                        hintIsHighlight = false
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Listen for clipboard copies (e.g., user clicks Riot portal's COPY button)
@@ -347,7 +399,7 @@ fun RiotKeyRenewalScreen(
                         KeyCaptureDecision.IGNORE -> Unit
                     }
                 } else if (snapshot.hasLoginLink && hasAutoRedirectedToLogin) {
-                    hintText = "로그인이 필요합니다. 상단 [로그인] 버튼을 눌러 Riot 계정으로 로그인해 주세요."
+                    hintText = "로그인이 필요합니다. 상단 [로그인] 또는 [크롬] 버튼을 눌러 로그인해 주세요."
                     hintIsHighlight = true
                 }
             }
@@ -377,19 +429,19 @@ fun RiotKeyRenewalScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(30.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(HextechColors.SurfaceElevated)
                         .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
                         .clickable { onDismiss() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("✕", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
+                    Text("✕", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Riot 키 갱신",
-                    fontSize = 14.sp,
+                    text = "Riot 키",
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = HextechColors.HextechGold,
                     maxLines = 1,
@@ -398,12 +450,12 @@ fun RiotKeyRenewalScreen(
             }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .height(32.dp)
+                        .height(30.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(HextechColors.HextechGold.copy(alpha = 0.16f))
                         .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
@@ -412,7 +464,7 @@ fun RiotKeyRenewalScreen(
                             hintIsHighlight = false
                             webViewRef?.loadUrl(RIOT_LOGIN_URL)
                         }
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 7.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -424,7 +476,24 @@ fun RiotKeyRenewalScreen(
                 }
                 Box(
                     modifier = Modifier
-                        .height(32.dp)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(HextechColors.SurfaceElevated)
+                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
+                        .clickable { openInChromeCustomTab() }
+                        .padding(horizontal = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "크롬",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.TextPrimary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .height(30.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(
                             if (mobileCleanMode) HextechColors.CosmicCyan.copy(alpha = 0.2f)
@@ -446,7 +515,7 @@ fun RiotKeyRenewalScreen(
                                 )
                             }
                         }
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 7.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -458,7 +527,7 @@ fun RiotKeyRenewalScreen(
                 }
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(30.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(HextechColors.SurfaceElevated)
                         .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
@@ -468,18 +537,18 @@ fun RiotKeyRenewalScreen(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("←", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
+                    Text("←", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
                 }
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(30.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(HextechColors.SurfaceElevated)
                         .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
                         .clickable { webViewRef?.reload() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("↻", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = HextechColors.CosmicCyan)
+                    Text("↻", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = HextechColors.CosmicCyan)
                 }
             }
         }
@@ -541,7 +610,16 @@ fun RiotKeyRenewalScreen(
                 .weight(1f)
                 .fillMaxWidth(),
             factory = { ctx ->
+                if (BuildConfig.DEBUG) {
+                    WebView.setWebContentsDebuggingEnabled(true)
+                }
                 WebView(ctx).apply {
+                    // Explicit MATCH_PARENT fixes blank gray compositing on newer Android WebView + Compose
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+
                     val cookieManager = CookieManager.getInstance()
                     cookieManager.setAcceptCookie(true)
                     cookieManager.setAcceptThirdPartyCookies(this, true)
@@ -570,6 +648,53 @@ fun RiotKeyRenewalScreen(
                         override fun onPageFinished(view: WebView?, url: String?) {
                             if (!url.isNullOrBlank()) currentUrl = url
                             runCatching { CookieManager.getInstance().flush() }
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?
+                        ) {
+                            if (BuildConfig.DEBUG) {
+                                Log.e(
+                                    RIOT_LOG_TAG,
+                                    "onReceivedError main=${request?.isForMainFrame} url=${request?.url} code=${error?.errorCode} desc=${error?.description}"
+                                )
+                            }
+                        }
+
+                        override fun onReceivedHttpError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            errorResponse: WebResourceResponse?
+                        ) {
+                            if (BuildConfig.DEBUG) {
+                                Log.e(
+                                    RIOT_LOG_TAG,
+                                    "onReceivedHttpError main=${request?.isForMainFrame} url=${request?.url} status=${errorResponse?.statusCode}"
+                                )
+                            }
+                        }
+
+                        override fun onReceivedSslError(
+                            view: WebView?,
+                            handler: SslErrorHandler?,
+                            error: SslError?
+                        ) {
+                            if (BuildConfig.DEBUG) {
+                                Log.e(RIOT_LOG_TAG, "onReceivedSslError primaryError=${error?.primaryError}")
+                            }
+                            super.onReceivedSslError(view, handler, error)
+                        }
+
+                        override fun onRenderProcessGone(
+                            view: WebView?,
+                            detail: RenderProcessGoneDetail?
+                        ): Boolean {
+                            if (BuildConfig.DEBUG) {
+                                Log.e(RIOT_LOG_TAG, "onRenderProcessGone didCrash=${detail?.didCrash()}")
+                            }
+                            return false
                         }
 
                         override fun shouldOverrideUrlLoading(
