@@ -275,7 +275,8 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenUpdateDialog = viewModel::openUpdateDialog,
                             onToggleAutoDetectMatch = viewModel::setAutoDetectMatch,
-                            onRefreshTierList = { viewModel.refreshTierList(force = true) }
+                            onRefreshTierList = { viewModel.refreshTierList(force = true) },
+                            onUpdateLolPsConfig = viewModel::updateLolPsConfig
                         )
                     }
 
@@ -370,6 +371,10 @@ class MainActivity : ComponentActivity() {
                         },
                         onToggleAutoSaveVoice = viewModel::setAutoSaveVoiceClips,
                         onToggleAutoDetectMatch = viewModel::setAutoDetectMatch,
+                        tierSnapshot = uiState.tierSnapshot,
+                        isRefreshingTierList = uiState.isRefreshingTierList,
+                        onUpdateLolPsConfig = viewModel::updateLolPsConfig,
+                        onRefreshTierList = { viewModel.refreshTierList(force = true) },
                         onPlayVoiceRecording = { rec ->
                             if (!viewModel.playVoiceRecording(rec)) {
                                 Toast.makeText(context, "녹음 파일을 재생할 수 없습니다.", Toast.LENGTH_SHORT).show()

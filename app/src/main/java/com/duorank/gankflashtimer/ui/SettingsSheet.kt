@@ -55,6 +55,9 @@ import com.duorank.gankflashtimer.R
 import com.duorank.gankflashtimer.data.AppSettings
 import com.duorank.gankflashtimer.data.VoiceRecordingEntry
 import com.duorank.gankflashtimer.domain.AppReleaseInfo
+import com.duorank.gankflashtimer.domain.ChampionTierSnapshot
+import com.duorank.gankflashtimer.domain.LolPsPatchOption
+import com.duorank.gankflashtimer.domain.LolPsRankedTier
 import com.duorank.gankflashtimer.domain.RiotKeyExtractor
 import com.duorank.gankflashtimer.domain.VoiceSensitivity
 import com.duorank.gankflashtimer.domain.VoiceTone
@@ -93,6 +96,10 @@ fun SettingsSheet(
     onTestAlertSound: (VoiceTone) -> Unit,
     onToggleAutoSaveVoice: (Boolean) -> Unit,
     onToggleAutoDetectMatch: (Boolean) -> Unit,
+    tierSnapshot: ChampionTierSnapshot,
+    isRefreshingTierList: Boolean,
+    onUpdateLolPsConfig: (tierId: Int, versionId: Int) -> Unit,
+    onRefreshTierList: () -> Unit,
     onPlayVoiceRecording: (VoiceRecordingEntry) -> Unit,
     onShareVoiceRecording: (VoiceRecordingEntry) -> Unit,
     onDeleteVoiceRecording: (String) -> Unit,
@@ -121,6 +128,7 @@ fun SettingsSheet(
         "대기" !in riotTestStatus &&
         "반영까지" !in riotTestStatus)
     var expandRiotManual by remember { mutableStateOf(riotHasIssue) }
+    var expandLolPsConfig by remember { mutableStateOf(false) }
     var expandRecordings by remember { mutableStateOf(false) }
     var expandGemini by remember { mutableStateOf(settings.geminiApiKey.isBlank()) }
     var expandUpdate by remember { mutableStateOf(availableUpdate != null || isDownloadingUpdate) }
@@ -521,6 +529,126 @@ fun SettingsSheet(
                             lineHeight = 14.sp
                         )
                     }
+                }
+            }
+
+            // 1-2. LOL.PS 티어표 기준 (티어대 · 패치 버전 선택, 기본 접힘)
+            val activeRankedTier = LolPsRankedTier.fromTierId(settings.lolPsTierId)
+            val patchBadge = tierSnapshot.patchVersion.ifBlank { "최신" }
+            SettingsSectionCard(
+                iconRes = R.drawable.ic_hex_live,
+                iconTint = HextechColors.CosmicCyan,
+                title = "LOL.PS 티어표 기준",
+                badgeText = "${activeRankedTier.shortLabelKo} · $patchBadge",
+                badgeColor = HextechColors.CosmicCyan,
+                collapsible = true,
+                expanded = expandLolPsConfig,
+                onToggleExpand = { expandLolPsConfig = !expandLolPsConfig }
+            ) {
+                Text(
+                    text = "티어대",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = HextechColors.TextSecondary
+                )
+                LolPsRankedTier.entries.chunked(3).forEach { rowTiers ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowTiers.forEach { tier ->
+                            val selected = settings.lolPsTierId == tier.tierId
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(AppShapes.Chip)
+                                    .background(if (selected) HextechColors.HextechGold.copy(alpha = 0.2f) else HextechColors.SurfaceElevated)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) HextechColors.HextechGold else HextechColors.BorderSubtle,
+                                        shape = AppShapes.Chip
+                                    )
+                                    .clickable { onUpdateLolPsConfig(tier.tierId, settings.lolPsVersionId) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = tier.shortLabelKo,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                    color = if (selected) HextechColors.HextechGold else HextechColors.TextPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "패치 버전",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = HextechColors.TextSecondary
+                )
+                val patchChoices = listOf(LolPsPatchOption(0, "최신 자동")) + tierSnapshot.availablePatches
+                patchChoices.chunked(2).forEach { rowPatches ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowPatches.forEach { patch ->
+                            val selected = settings.lolPsVersionId == patch.versionId
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(AppShapes.Chip)
+                                    .background(if (selected) HextechColors.CyanSurface else HextechColors.SurfaceElevated)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) HextechColors.CosmicCyan else HextechColors.BorderSubtle,
+                                        shape = AppShapes.Chip
+                                    )
+                                    .clickable { onUpdateLolPsConfig(settings.lolPsTierId, patch.versionId) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = patch.description,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                    color = if (selected) HextechColors.CosmicCyan else HextechColors.TextPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        if (rowPatches.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onRefreshTierList,
+                    enabled = !isRefreshingTierList,
+                    shape = AppShapes.Control,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                ) {
+                    if (isRefreshingTierList) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = HextechColors.CosmicCyan
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = if (isRefreshingTierList) "티어표 갱신 중..." else "지금 티어표 갱신",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.CosmicCyan
+                    )
                 }
             }
 

@@ -3,6 +3,8 @@ package com.duorank.gankflashtimer.data
 import com.duorank.gankflashtimer.domain.ChampionTierEntry
 import com.duorank.gankflashtimer.domain.ChampionTierSnapshot
 import com.duorank.gankflashtimer.domain.ChampionTierSorter
+import com.duorank.gankflashtimer.domain.LolPsPatchOption
+import com.duorank.gankflashtimer.domain.LolPsRankedTier
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -19,11 +21,25 @@ class LolPsTierClient {
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
+    internal fun buildStatsDataUrl(tierId: Int, versionId: Int): String {
+        return buildString {
+            append(LOLPS_STATS_DATA_URL)
+            append("?tier=")
+            append(tierId)
+            if (versionId > 0) {
+                append("&version=")
+                append(versionId)
+            }
+        }
+    }
+
     suspend fun fetchTierSnapshot(
+        tierId: Int = LolPsRankedTier.EMERALD_PLUS.tierId,
+        versionId: Int = 0,
         nowMs: Long = System.currentTimeMillis()
     ): Result<ChampionTierSnapshot> = withContext(Dispatchers.IO) {
         val req = Request.Builder()
-            .url(LOLPS_STATS_DATA_URL)
+            .url(buildStatsDataUrl(tierId, versionId))
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json")
             .get()
@@ -38,24 +54,42 @@ class LolPsTierClient {
                 if (body.isBlank()) {
                     throw IllegalStateException("LOL.PS 응답이 비어 있습니다.")
                 }
-                parseSvelteKitDataJson(body, nowMs)
+                parseSvelteKitDataJson(
+                    rawJson = body,
+                    fetchedAtMs = nowMs,
+                    requestedTierId = tierId,
+                    requestedVersionId = versionId
+                )
             }
         }
     }
 
     internal fun parseSvelteKitDataJson(
         rawJson: String,
-        fetchedAtMs: Long
+        fetchedAtMs: Long,
+        requestedTierId: Int = LolPsRankedTier.EMERALD_PLUS.tierId,
+        requestedVersionId: Int = 0
     ): ChampionTierSnapshot {
         val rootObj = JsonParser.parseString(rawJson).asJsonObject
         val nodes = rootObj.getAsJsonArray("nodes")
             ?: throw IllegalStateException("LOL.PS nodes 필드가 없습니다.")
 
-        val dataArr = findTierlistDataArray(nodes)
+        val dataArr = findDataArrayWithKey(nodes, "tierlist")
             ?: throw IllegalStateException("LOL.PS tierlist 노드를 찾지 못했습니다.")
 
         val pageRoot = dataArr.get(0).asJsonObject
-        val patchVersion = extractPatchVersion(dataArr, pageRoot)
+        val availablePatches = extractAvailablePatches(nodes, dataArr, pageRoot)
+
+        val initialQueryObj = resolve(dataArr, pageRoot.get("initialQuery"))
+            ?.takeIf { it.isJsonObject }?.asJsonObject
+        val appliedTierId = initialQueryObj?.let { resolveInt(dataArr, it.get("tierId")) } ?: requestedTierId
+        val appliedVersionId = initialQueryObj?.let { resolveInt(dataArr, it.get("versionId")) } ?: requestedVersionId
+
+        val patchVersion = availablePatches
+            .firstOrNull { it.versionId == appliedVersionId }
+            ?.description
+            ?.takeIf { it.isNotBlank() }
+            ?: extractLatestPatchDescription(dataArr, pageRoot)
 
         val tierlistObj = resolve(dataArr, pageRoot.get("tierlist"))?.takeIf { it.isJsonObject }?.asJsonObject
             ?: throw IllegalStateException("LOL.PS tierlist 데이터가 없습니다.")
@@ -111,11 +145,14 @@ class LolPsTierClient {
             patchVersion = patchVersion,
             fetchedAtMs = fetchedAtMs,
             jungleByKey = jungleByKey,
-            overallByKey = overallByKey
+            overallByKey = overallByKey,
+            appliedTierId = appliedTierId,
+            appliedVersionId = appliedVersionId,
+            availablePatches = availablePatches
         )
     }
 
-    private fun findTierlistDataArray(nodes: JsonArray): JsonArray? {
+    private fun findDataArrayWithKey(nodes: JsonArray, rootKey: String): JsonArray? {
         for (nodeEl in nodes) {
             if (!nodeEl.isJsonObject) continue
             val dataEl = nodeEl.asJsonObject.get("data") ?: continue
@@ -123,14 +160,64 @@ class LolPsTierClient {
             val dataArr = dataEl.asJsonArray
             if (dataArr.size() == 0) continue
             val first = dataArr.get(0)
-            if (first.isJsonObject && first.asJsonObject.has("tierlist")) {
+            if (first.isJsonObject && first.asJsonObject.has(rootKey)) {
                 return dataArr
             }
         }
         return null
     }
 
-    private fun extractPatchVersion(dataArr: JsonArray, pageRoot: JsonObject): String {
+    private fun extractAvailablePatches(
+        nodes: JsonArray,
+        tierDataArr: JsonArray,
+        tierPageRoot: JsonObject
+    ): List<LolPsPatchOption> {
+        val patches = mutableListOf<LolPsPatchOption>()
+
+        val statusArr = resolve(tierDataArr, tierPageRoot.get("regionStatsStatus"))
+            ?.takeIf { it.isJsonArray }?.asJsonArray
+        if (statusArr != null && statusArr.size() > 0) {
+            val firstObj = resolve(tierDataArr, statusArr.get(0))
+                ?.takeIf { it.isJsonObject }?.asJsonObject
+            val activeVersions = firstObj?.let { resolve(tierDataArr, it.get("activeVersions")) }
+                ?.takeIf { it.isJsonArray }?.asJsonArray
+            if (activeVersions != null) {
+                for (verRef in activeVersions) {
+                    val verObj = resolve(tierDataArr, verRef)?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                    val vid = resolveInt(tierDataArr, verObj.get("versionId")) ?: continue
+                    val desc = resolveString(tierDataArr, verObj.get("description")).orEmpty().trim()
+                    if (vid > 0 && desc.isNotEmpty()) {
+                        patches.add(LolPsPatchOption(versionId = vid, description = desc))
+                    }
+                }
+            }
+        }
+
+        if (patches.isEmpty()) {
+            val versionDataArr = findDataArrayWithKey(nodes, "versionInfo")
+            if (versionDataArr != null) {
+                val verRoot = versionDataArr.get(0).asJsonObject
+                val versionInfoArr = resolve(versionDataArr, verRoot.get("versionInfo"))
+                    ?.takeIf { it.isJsonArray }?.asJsonArray
+                if (versionInfoArr != null) {
+                    for (verRef in versionInfoArr) {
+                        val verObj = resolve(versionDataArr, verRef)?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                        val vid = resolveInt(versionDataArr, verObj.get("versionId")) ?: continue
+                        val desc = resolveString(versionDataArr, verObj.get("description")).orEmpty().trim()
+                        if (vid > 0 && desc.isNotEmpty()) {
+                            patches.add(LolPsPatchOption(versionId = vid, description = desc))
+                        }
+                    }
+                }
+            }
+        }
+
+        return patches
+            .distinctBy { it.versionId }
+            .sortedByDescending { it.versionId }
+    }
+
+    private fun extractLatestPatchDescription(dataArr: JsonArray, pageRoot: JsonObject): String {
         val statusArr = resolve(dataArr, pageRoot.get("regionStatsStatus"))
             ?.takeIf { it.isJsonArray }?.asJsonArray ?: return ""
         if (statusArr.size() == 0) return ""

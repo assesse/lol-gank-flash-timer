@@ -1,5 +1,7 @@
 package com.duorank.gankflashtimer.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,11 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -33,12 +33,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -49,13 +52,17 @@ import com.duorank.gankflashtimer.ChampionFilter
 import com.duorank.gankflashtimer.MainUiState
 import com.duorank.gankflashtimer.R
 import com.duorank.gankflashtimer.domain.Champion
-import com.duorank.gankflashtimer.domain.ChampionTierSorter
+import com.duorank.gankflashtimer.domain.ChampionTierGroup
 import com.duorank.gankflashtimer.domain.CosmicSource
 import com.duorank.gankflashtimer.domain.EnemyRole
 import com.duorank.gankflashtimer.domain.FlashCalculator
 import com.duorank.gankflashtimer.domain.JungleArchetype
 import com.duorank.gankflashtimer.domain.JungleDatabase
+import com.duorank.gankflashtimer.domain.LolPsPatchOption
+import com.duorank.gankflashtimer.domain.LolPsRankedTier
+import com.duorank.gankflashtimer.domain.RankedChampionItem
 import com.duorank.gankflashtimer.domain.TeamSide
+import com.duorank.gankflashtimer.domain.TierGroupKey
 
 @Composable
 fun SetupScreen(
@@ -73,10 +80,13 @@ fun SetupScreen(
     onOpenRiotKeyRenewal: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onToggleAutoDetectMatch: (Boolean) -> Unit,
-    onRefreshTierList: () -> Unit
+    onRefreshTierList: () -> Unit,
+    onUpdateLolPsConfig: (tierId: Int, versionId: Int) -> Unit
 ) {
     var showRiotIdPrompt by remember { mutableStateOf(false) }
+    var showLolPsConfigDialog by remember { mutableStateOf(false) }
     var promptRiotId by remember(uiState.settings.myRiotId) { mutableStateOf(uiState.settings.myRiotId) }
+    val expandedOverrides = remember(uiState.championFilter) { mutableStateMapOf<TierGroupKey, Boolean>() }
 
     val selectedJungler = uiState.enemyJungler
     val hasScannedLineup = uiState.enemies.any { it.champion != null && it.role != EnemyRole.JG }
@@ -629,13 +639,14 @@ fun SetupScreen(
                     color = HextechColors.TextSecondary
                 )
             } else {
+                val activeRankedTier = LolPsRankedTier.fromTierId(uiState.settings.lolPsTierId)
                 val tierLabel = when {
                     uiState.isRefreshingTierList -> "LOL.PS 갱신"
                     !uiState.tierSnapshot.isEmpty -> {
-                        val patch = uiState.tierSnapshot.patchVersion
-                        if (patch.isNotBlank()) "LOL.PS $patch" else "LOL.PS 티어순"
+                        val patch = uiState.tierSnapshot.patchVersion.ifBlank { "최신" }
+                        "${activeRankedTier.shortLabelKo} · $patch ▾"
                     }
-                    else -> "LOL.PS 재시도"
+                    else -> "LOL.PS 설정 · 재시도 ▾"
                 }
                 val isEmptyNoLoad = uiState.tierSnapshot.isEmpty && !uiState.isRefreshingTierList
                 Row(
@@ -651,7 +662,7 @@ fun SetupScreen(
                             },
                             shape = AppShapes.Chip
                         )
-                        .clickable(enabled = !uiState.isRefreshingTierList) { onRefreshTierList() }
+                        .clickable { showLolPsConfigDialog = true }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -679,115 +690,40 @@ fun SetupScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // 5. Champion Grid (4 columns sized cleanly for Galaxy S26 Ultra)
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(4),
+        // 5. Tier-Grouped Framed Champion Containers (strictly ordered, zero cross-tier mixing)
+        LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(uiState.filteredChampions, key = { it.id }) { champ ->
-                val isSelected = selectedJungler?.id == champ.id
-                val profile = JungleDatabase.getProfile(champ)
-                val tierEntry = ChampionTierSorter.displayEntryFor(
-                    championKey = champ.key,
-                    jungleOnly = uiState.championFilter == ChampionFilter.JUNGLE_PICKS,
-                    searchQuery = uiState.searchQuery,
-                    snapshot = uiState.tierSnapshot
+            items(uiState.tierGroups, key = { it.key.name }) { group ->
+                val isExpanded = if (uiState.searchQuery.isNotBlank() || uiState.tierSnapshot.isEmpty) {
+                    true
+                } else {
+                    expandedOverrides[group.key]
+                        ?: if (uiState.championFilter == ChampionFilter.JUNGLE_PICKS) {
+                            group.key.defaultExpandedJungle
+                        } else {
+                            group.key.defaultExpandedAll
+                        }
+                }
+                val titleOverride = if (uiState.tierSnapshot.isEmpty && group.key == TierGroupKey.UNRANKED) {
+                    if (uiState.championFilter == ChampionFilter.JUNGLE_PICKS) "추천 정글" else "전체 챔피언"
+                } else {
+                    group.key.titleKo
+                }
+                TierGroupCard(
+                    group = group,
+                    title = titleOverride,
+                    isExpanded = isExpanded,
+                    selectedJunglerId = selectedJungler?.id,
+                    onToggleExpand = {
+                        if (uiState.searchQuery.isBlank() && !uiState.tierSnapshot.isEmpty) {
+                            expandedOverrides[group.key] = !isExpanded
+                        }
+                    },
+                    onSelectChampion = onSelectEnemyJungler
                 )
-                val dotColor = when (profile.archetype) {
-                    JungleArchetype.CHEESE_LV2 -> HextechColors.DangerCrimson
-                    JungleArchetype.EARLY_3CAMP -> HextechColors.WarningAmber
-                    JungleArchetype.HYPER_FARM -> HextechColors.CosmicCyan
-                    JungleArchetype.STANDARD_CLEAR -> HextechColors.SafeEmerald
-                    JungleArchetype.OFFMETA -> HextechColors.TextMuted
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(AppShapes.Card)
-                        .background(if (isSelected) HextechColors.HextechGold.copy(alpha = 0.16f) else HextechColors.SurfaceCard)
-                        .border(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) HextechColors.HextechGold else HextechColors.BorderSubtle,
-                            shape = AppShapes.Card
-                        )
-                        .clickable { onSelectEnemyJungler(champ) }
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp, horizontal = 4.dp)
-                    ) {
-                        Box {
-                            ChampionAvatar(
-                                champion = champ,
-                                size = 52.dp,
-                                borderColor = if (isSelected) HextechColors.HextechGold else HextechColors.BorderSubtle
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(11.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor)
-                                    .border(1.5.dp, HextechColors.SurfaceCard, CircleShape)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Text(
-                            text = champ.nameKo,
-                            fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) HextechColors.HextechGold else HextechColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (tierEntry != null) {
-                        val badgeFg = when {
-                            tierEntry.isOp -> HextechColors.FlashGold
-                            tierEntry.tier == 1 -> HextechColors.CosmicCyan
-                            tierEntry.tier == 2 -> HextechColors.SafeEmerald
-                            tierEntry.tier == 3 -> HextechColors.TextPrimary
-                            else -> HextechColors.TextMuted
-                        }
-                        val badgeBg = when {
-                            tierEntry.isOp -> HextechColors.WarningBg
-                            tierEntry.tier == 1 -> HextechColors.CyanSurface
-                            tierEntry.tier == 2 -> HextechColors.SafeBg
-                            tierEntry.tier == 3 -> HextechColors.SurfaceElevated
-                            else -> HextechColors.SurfaceDark
-                        }
-                        val badgeBorder = when {
-                            tierEntry.isOp -> HextechColors.FlashGold
-                            tierEntry.tier == 1 -> HextechColors.CosmicCyan
-                            tierEntry.tier == 2 -> HextechColors.SafeEmerald
-                            tierEntry.tier == 3 -> HextechColors.BorderStrong
-                            else -> HextechColors.BorderSubtle
-                        }
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(start = 4.dp, top = 4.dp)
-                                .clip(AppShapes.Chip)
-                                .background(badgeBg)
-                                .border(1.dp, badgeBorder.copy(alpha = 0.7f), AppShapes.Chip)
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = tierEntry.badgeLabel,
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = badgeFg,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
             }
         }
 
@@ -895,6 +831,371 @@ fun SetupScreen(
             }
         )
     }
+
+    if (showLolPsConfigDialog) {
+        LolPsConfigDialog(
+            currentTierId = uiState.settings.lolPsTierId,
+            currentVersionId = uiState.settings.lolPsVersionId,
+            availablePatches = uiState.tierSnapshot.availablePatches,
+            onApply = { tierId, versionId ->
+                onUpdateLolPsConfig(tierId, versionId)
+                showLolPsConfigDialog = false
+            },
+            onRefreshNow = {
+                onRefreshTierList()
+                showLolPsConfigDialog = false
+            },
+            onDismiss = { showLolPsConfigDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun TierGroupCard(
+    group: ChampionTierGroup,
+    title: String,
+    isExpanded: Boolean,
+    selectedJunglerId: String?,
+    onToggleExpand: () -> Unit,
+    onSelectChampion: (Champion) -> Unit
+) {
+    val borderColor = when (group.key) {
+        TierGroupKey.OP -> HextechColors.FlashGold.copy(alpha = 0.7f)
+        TierGroupKey.TIER_1 -> HextechColors.CosmicCyan.copy(alpha = 0.6f)
+        TierGroupKey.TIER_2 -> HextechColors.SafeEmerald.copy(alpha = 0.55f)
+        TierGroupKey.TIER_3 -> HextechColors.BorderStrong
+        TierGroupKey.TIER_4, TierGroupKey.TIER_5, TierGroupKey.UNRANKED -> HextechColors.BorderSubtle
+    }
+    val headerBg = when (group.key) {
+        TierGroupKey.OP -> HextechColors.WarningBg
+        TierGroupKey.TIER_1 -> HextechColors.CyanSurface
+        TierGroupKey.TIER_2 -> HextechColors.SafeBg
+        TierGroupKey.TIER_3 -> HextechColors.SurfaceElevated
+        TierGroupKey.TIER_4, TierGroupKey.TIER_5, TierGroupKey.UNRANKED -> HextechColors.SurfaceDark
+    }
+    val titleColor = when (group.key) {
+        TierGroupKey.OP -> HextechColors.FlashGold
+        TierGroupKey.TIER_1 -> HextechColors.CosmicCyan
+        TierGroupKey.TIER_2 -> HextechColors.SafeEmerald
+        TierGroupKey.TIER_3 -> HextechColors.TextPrimary
+        TierGroupKey.TIER_4, TierGroupKey.TIER_5, TierGroupKey.UNRANKED -> HextechColors.TextSecondary
+    }
+    val chevronRot by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        label = "tierChevron_${group.key.name}"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AppShapes.Card)
+            .background(HextechColors.SurfaceCard)
+            .border(1.dp, borderColor, AppShapes.Card)
+    ) {
+        // Framed tier header bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(headerBg)
+                .clickable { onToggleExpand() }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(14.dp)
+                        .background(titleColor)
+                )
+                Text(
+                    text = title,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = titleColor
+                )
+                Text(
+                    text = "${group.items.size}명",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = HextechColors.TextMuted
+                )
+                if (isExpanded && (group.key == TierGroupKey.OP || group.key == TierGroupKey.TIER_1)) {
+                    Text(
+                        text = "순위순 →",
+                        fontSize = 9.sp,
+                        color = HextechColors.TextMuted
+                    )
+                }
+            }
+            Icon(
+                painter = painterResource(R.drawable.ic_hex_chevron),
+                contentDescription = null,
+                tint = HextechColors.TextMuted,
+                modifier = Modifier
+                    .size(16.dp)
+                    .rotate(chevronRot)
+            )
+        }
+
+        // Strict left-to-right 5-per-row body (never mixes tiers)
+        AnimatedVisibility(visible = isExpanded) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(HextechColors.BorderSubtle)
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val rows = group.items.chunked(5)
+                    rows.forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            rowItems.forEach { item ->
+                                TierChampionSlot(
+                                    item = item,
+                                    isSelected = item.champion.id == selectedJunglerId,
+                                    onClick = { onSelectChampion(item.champion) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(5 - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TierChampionSlot(
+    item: RankedChampionItem,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val champ = item.champion
+    val profile = JungleDatabase.getProfile(champ)
+    val dotColor = when (profile.archetype) {
+        JungleArchetype.CHEESE_LV2 -> HextechColors.DangerCrimson
+        JungleArchetype.EARLY_3CAMP -> HextechColors.WarningAmber
+        JungleArchetype.HYPER_FARM -> HextechColors.CosmicCyan
+        JungleArchetype.STANDARD_CLEAR -> HextechColors.SafeEmerald
+        JungleArchetype.OFFMETA -> HextechColors.TextMuted
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(AppShapes.Control)
+            .background(if (isSelected) HextechColors.HextechGold.copy(alpha = 0.18f) else Color.Transparent)
+            .then(
+                if (isSelected) {
+                    Modifier.border(1.5.dp, HextechColors.HextechGold, AppShapes.Control)
+                } else {
+                    Modifier
+                }
+            )
+            .clickable { onClick() }
+            .padding(vertical = 4.dp, horizontal = 2.dp)
+    ) {
+        Box {
+            ChampionAvatar(
+                champion = champ,
+                size = 46.dp,
+                borderColor = if (isSelected) HextechColors.HextechGold else HextechColors.BorderSubtle
+            )
+            if (item.displayRank != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .clip(AppShapes.Chip)
+                        .background(HextechColors.SurfaceDark.copy(alpha = 0.9f))
+                        .padding(horizontal = 3.dp, vertical = 1.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${item.displayRank}",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (item.displayRank == 1) HextechColors.FlashGold else HextechColors.TextSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+                    .border(1.5.dp, HextechColors.SurfaceCard, CircleShape)
+            )
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = champ.nameKo,
+            fontSize = 10.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            color = if (isSelected) HextechColors.HextechGold else HextechColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun LolPsConfigDialog(
+    currentTierId: Int,
+    currentVersionId: Int,
+    availablePatches: List<LolPsPatchOption>,
+    onApply: (tierId: Int, versionId: Int) -> Unit,
+    onRefreshNow: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var draftTierId by remember(currentTierId) { mutableIntStateOf(currentTierId) }
+    var draftVersionId by remember(currentVersionId) { mutableIntStateOf(currentVersionId) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = HextechColors.SurfaceDark,
+        shape = AppShapes.Card,
+        title = {
+            Text(
+                text = "LOL.PS 티어표 기준",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = HextechColors.HextechGold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "티어대",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.TextSecondary
+                    )
+                    LolPsRankedTier.entries.chunked(3).forEach { rowTiers ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowTiers.forEach { tier ->
+                                val selected = draftTierId == tier.tierId
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(AppShapes.Chip)
+                                        .background(if (selected) HextechColors.HextechGold.copy(alpha = 0.2f) else HextechColors.SurfaceElevated)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (selected) HextechColors.HextechGold else HextechColors.BorderSubtle,
+                                            shape = AppShapes.Chip
+                                        )
+                                        .clickable { draftTierId = tier.tierId }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = tier.shortLabelKo,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                        color = if (selected) HextechColors.HextechGold else HextechColors.TextPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "패치 버전",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.TextSecondary
+                    )
+                    val patchChoices = listOf(LolPsPatchOption(0, "최신 자동")) + availablePatches
+                    patchChoices.chunked(2).forEach { rowPatches ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowPatches.forEach { patch ->
+                                val selected = draftVersionId == patch.versionId
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(AppShapes.Chip)
+                                        .background(if (selected) HextechColors.CyanSurface else HextechColors.SurfaceElevated)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (selected) HextechColors.CosmicCyan else HextechColors.BorderSubtle,
+                                            shape = AppShapes.Chip
+                                        )
+                                        .clickable { draftVersionId = patch.versionId }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = patch.description,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                        color = if (selected) HextechColors.CosmicCyan else HextechColors.TextPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (rowPatches.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (draftTierId == currentTierId && draftVersionId == currentVersionId) {
+                        onRefreshNow()
+                    } else {
+                        onApply(draftTierId, draftVersionId)
+                    }
+                },
+                shape = AppShapes.Control,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HextechColors.PrimaryAccent,
+                    contentColor = HextechColors.OnAccent
+                )
+            ) {
+                Text("적용 · 갱신", fontWeight = FontWeight.ExtraBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("닫기", color = HextechColors.TextSecondary)
+            }
+        }
+    )
 }
 
 @Composable

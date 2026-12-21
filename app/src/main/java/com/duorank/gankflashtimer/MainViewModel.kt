@@ -27,6 +27,7 @@ import com.duorank.gankflashtimer.data.VoiceRecordingStore
 import com.duorank.gankflashtimer.domain.AlertMode
 import com.duorank.gankflashtimer.domain.AppReleaseInfo
 import com.duorank.gankflashtimer.domain.Champion
+import com.duorank.gankflashtimer.domain.ChampionTierGroup
 import com.duorank.gankflashtimer.domain.ChampionTierSnapshot
 import com.duorank.gankflashtimer.domain.ChampionTierSorter
 import com.duorank.gankflashtimer.domain.ClearMilestone
@@ -158,6 +159,14 @@ data class MainUiState(
             snapshot = tierSnapshot
         )
 
+    val tierGroups: List<ChampionTierGroup>
+        get() = ChampionTierSorter.buildTierGroups(
+            allChampions = allChampions,
+            jungleOnly = championFilter == ChampionFilter.JUNGLE_PICKS,
+            searchQuery = searchQuery,
+            snapshot = tierSnapshot
+        )
+
     val shouldKeepScreenOn: Boolean
         get() = screen == AppScreen.IN_GAME ||
             isGameClockRunning ||
@@ -203,6 +212,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var voiceFeedbackSetAtMs: Long = 0L
     private var inFlightVoiceAnalyses: Int = 0
     private var riotActivationJob: Job? = null
+    private var tierRefreshJob: Job? = null
 
     // Riot Spectator-v5 automatic match lifecycle sync state
     private var isAppInForeground: Boolean = true
@@ -235,7 +245,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         startTicker()
         refreshVoiceRecordings()
-        if (cachedTiers.isStale(System.currentTimeMillis())) {
+        if (cachedTiers.isStaleFor(System.currentTimeMillis(), loadedSettings.lolPsTierId, loadedSettings.lolPsVersionId)) {
             refreshTierList(force = false)
         }
         if (loadedSettings.geminiApiKey.isNotBlank()) {
@@ -646,14 +656,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(championFilter = filter) }
     }
 
+    fun updateLolPsConfig(tierId: Int, versionId: Int) {
+        val cleanVersionId = versionId.coerceAtLeast(0)
+        settingsStore.saveLolPsConfig(tierId, cleanVersionId)
+        _uiState.update {
+            it.copy(
+                settings = it.settings.copy(
+                    lolPsTierId = tierId,
+                    lolPsVersionId = cleanVersionId
+                )
+            )
+        }
+        refreshTierList(force = true)
+    }
+
     fun refreshTierList(force: Boolean = true) {
         val cur = _uiState.value
-        if (cur.isRefreshingTierList) return
-        if (!force && !cur.tierSnapshot.isStale(System.currentTimeMillis())) return
+        if (!force && cur.isRefreshingTierList) return
+        val tierId = cur.settings.lolPsTierId
+        val versionId = cur.settings.lolPsVersionId
+        if (!force && !cur.tierSnapshot.isStaleFor(System.currentTimeMillis(), tierId, versionId)) return
 
-        viewModelScope.launch {
+        tierRefreshJob?.cancel()
+        tierRefreshJob = viewModelScope.launch {
             _uiState.update { it.copy(isRefreshingTierList = true) }
-            val result = lolPsTierClient.fetchTierSnapshot()
+            val result = lolPsTierClient.fetchTierSnapshot(
+                tierId = tierId,
+                versionId = versionId
+            )
             result.fold(
                 onSuccess = { snapshot ->
                     settingsStore.saveTierSnapshot(snapshot)
@@ -2610,6 +2640,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        tierRefreshJob?.cancel()
         autoSyncJob?.cancel()
         riotActivationJob?.cancel()
         alertController.release()

@@ -3,6 +3,7 @@ package com.duorank.gankflashtimer.data
 import android.content.Context
 import com.duorank.gankflashtimer.domain.AlertMode
 import com.duorank.gankflashtimer.domain.ChampionTierSnapshot
+import com.duorank.gankflashtimer.domain.LolPsRankedTier
 import com.duorank.gankflashtimer.domain.RiotAccountProfiles
 import com.duorank.gankflashtimer.domain.TeamSide
 import com.duorank.gankflashtimer.domain.VoiceSensitivity
@@ -23,7 +24,9 @@ data class AppSettings(
     val voiceTone: VoiceTone = VoiceTone.FEMALE,
     val autoSaveVoiceClips: Boolean = true,
     val voiceSensitivity: VoiceSensitivity = VoiceSensitivity.BALANCED,
-    val autoDetectMatch: Boolean = true
+    val autoDetectMatch: Boolean = true,
+    val lolPsTierId: Int = LolPsRankedTier.EMERALD_PLUS.tierId,
+    val lolPsVersionId: Int = 0
 )
 
 class SettingsStore(context: Context) {
@@ -65,7 +68,9 @@ class SettingsStore(context: Context) {
             voiceTone = runCatching { VoiceTone.valueOf(toneName) }.getOrDefault(VoiceTone.FEMALE),
             autoSaveVoiceClips = prefs.getBoolean(KEY_AUTO_SAVE_VOICE_CLIPS, true),
             voiceSensitivity = runCatching { VoiceSensitivity.valueOf(sensName) }.getOrDefault(VoiceSensitivity.BALANCED),
-            autoDetectMatch = prefs.getBoolean(KEY_AUTO_DETECT_MATCH, true)
+            autoDetectMatch = prefs.getBoolean(KEY_AUTO_DETECT_MATCH, true),
+            lolPsTierId = prefs.getInt(KEY_LOLPS_TIER_ID, LolPsRankedTier.EMERALD_PLUS.tierId),
+            lolPsVersionId = prefs.getInt(KEY_LOLPS_VERSION_ID, 0)
         )
     }
 
@@ -144,6 +149,13 @@ class SettingsStore(context: Context) {
         prefs.edit().putBoolean(KEY_AUTO_DETECT_MATCH, enabled).apply()
     }
 
+    fun saveLolPsConfig(tierId: Int, versionId: Int) {
+        prefs.edit()
+            .putInt(KEY_LOLPS_TIER_ID, tierId)
+            .putInt(KEY_LOLPS_VERSION_ID, versionId.coerceAtLeast(0))
+            .apply()
+    }
+
     fun loadTierSnapshot(): ChampionTierSnapshot {
         val raw = prefs.getString(KEY_LOLPS_TIER_SNAPSHOT_JSON, null).orEmpty()
         if (raw.isBlank()) return ChampionTierSnapshot()
@@ -172,6 +184,8 @@ class SettingsStore(context: Context) {
         private const val KEY_AUTO_SAVE_VOICE_CLIPS = "auto_save_voice_clips"
         private const val KEY_VOICE_SENSITIVITY = "voice_sensitivity"
         private const val KEY_AUTO_DETECT_MATCH = "auto_detect_match"
+        private const val KEY_LOLPS_TIER_ID = "lolps_tier_id"
+        private const val KEY_LOLPS_VERSION_ID = "lolps_version_id"
         private const val KEY_LOLPS_TIER_SNAPSHOT_JSON = "lolps_tier_snapshot_json"
     }
 }
