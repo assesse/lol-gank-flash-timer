@@ -55,24 +55,164 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.duorank.gankflashtimer.domain.KeyCaptureDecision
 import com.duorank.gankflashtimer.domain.RiotKeyExtractor
+import com.duorank.gankflashtimer.domain.RiotPortalSnapshot
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 private const val RIOT_PORTAL_URL = "https://developer.riotgames.com/"
+private const val RIOT_LOGIN_URL = "https://developer.riotgames.com/login"
 private const val RIOT_PORTAL_HOST = "developer.riotgames.com"
 
-private const val DETECT_RIOT_KEY_JS = """
+private const val PROBE_RIOT_PORTAL_JS = """
 (function() {
   var re = /RGAPI-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/i;
-  var inputs = document.querySelectorAll('input, textarea');
-  for (var i = 0; i < inputs.length; i++) {
-    var val = inputs[i].value || inputs[i].getAttribute('value') || '';
-    var m = val.match(re);
-    if (m) return m[0];
+  var hasLoginLink = !!document.querySelector('a[href="/login"], a[href$="/login"]');
+  var apiKey = '';
+  var byId = document.querySelector('#apikey');
+  if (byId) {
+    var iv = byId.value || byId.getAttribute('value') || '';
+    var im = iv.match(re);
+    if (im) apiKey = im[0];
   }
-  var text = (document.body && document.body.innerText) || '';
-  var bm = text.match(re);
-  return bm ? bm[0] : '';
+  if (!apiKey) {
+    var inputs = document.querySelectorAll('input, textarea');
+    for (var i = 0; i < inputs.length; i++) {
+      var val = inputs[i].value || inputs[i].getAttribute('value') || '';
+      var m = val.match(re);
+      if (m) { apiKey = m[0]; break; }
+    }
+  }
+  if (!apiKey) {
+    var bodyText = (document.body && document.body.innerText) || '';
+    var bm = bodyText.match(re);
+    if (bm) apiKey = bm[0];
+  }
+  var hasRegenBtn = false;
+  var btns = document.querySelectorAll('button, input[type="submit"], a');
+  for (var j = 0; j < btns.length; j++) {
+    var bt = (btns[j].innerText || btns[j].value || '').trim();
+    if (/regenerate/i.test(bt)) { hasRegenBtn = true; break; }
+  }
+  var hasCaptcha = !!document.querySelector('.g-recaptcha, [data-sitekey], iframe[src*="recaptcha"], iframe[src*="hcaptcha"]');
+  var hasRegenerateForm = hasRegenBtn || hasCaptcha;
+  var hasLogout = !!document.querySelector('a[href="/logout"], a[href*="/logout"]');
+  var loggedIn = !hasLoginLink && (!!apiKey || hasRegenerateForm || hasLogout);
+  var expiryText = '';
+  var scope = document.querySelector('.page-content') || document.body;
+  if (scope) {
+    var cand = scope.querySelectorAll('p, span, div, small, strong, label');
+    for (var k = 0; k < cand.length; k++) {
+      var t = (cand[k].innerText || '').replace(/\s+/g, ' ').trim();
+      if (t && t.length < 140 && /expires|expired/i.test(t) && cand[k].children.length <= 2) {
+        expiryText = t;
+        break;
+      }
+    }
+  }
+  return JSON.stringify({
+    loggedIn: loggedIn,
+    hasLoginLink: hasLoginLink,
+    apiKey: apiKey,
+    expiryText: expiryText,
+    hasRegenerateForm: hasRegenerateForm
+  });
+})();
+"""
+
+private const val MOBILE_CLEANUP_JS = """
+(function() {
+  var styleId = 'agy-riot-mobile-style';
+  if (!document.getElementById(styleId)) {
+    var style = document.createElement('style');
+    style.id = styleId;
+    style.textContent = [
+      '.site-navbar, .alert-top, .alert-system, footer, .site-footer, .hero--home { display: none !important; }',
+      'html, body { background: #070B12 !important; color: #F1F5F9 !important; margin: 0 !important; padding: 0 !important; overflow-x: hidden !important; }',
+      '.page { background: #070B12 !important; margin: 0 !important; padding: 0 !important; min-height: auto !important; }',
+      '.page-content { background: #070B12 !important; padding: 10px !important; margin: 0 !important; max-width: 100% !important; box-sizing: border-box !important; }',
+      '.panel, .card, .well, .page-content form { background: #121C2C !important; color: #F1F5F9 !important; border: 1px solid #23324A !important; border-radius: 12px !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; padding: 12px !important; margin: 8px 0 !important; box-shadow: none !important; }',
+      '.page-content h1, .page-content h2, .page-content h3, .page-content h4, .page-content p, .page-content label, .page-content span { color: #F1F5F9 !important; word-break: break-word !important; }',
+      '.page-content input[type="text"], .page-content input[type="password"], .page-content input#apikey { width: 100% !important; min-height: 44px !important; background: #162133 !important; color: #F1F5F9 !important; border: 1px solid #334155 !important; border-radius: 8px !important; padding: 8px 10px !important; font-size: 13px !important; box-sizing: border-box !important; }',
+      '.page-content button, .page-content input[type="submit"], .page-content .btn { min-height: 44px !important; border-radius: 10px !important; font-weight: 700 !important; margin-top: 6px !important; }',
+      '.g-recaptcha, [data-sitekey] { max-width: 100% !important; overflow-x: auto !important; margin: 12px 0 !important; }'
+    ].join('\n');
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  var pageContent = document.querySelector('.page-content');
+  if (pageContent) {
+    var hasBtn = function(el) {
+      if (!el) return false;
+      var items = el.querySelectorAll('button, input[type="submit"], a');
+      for (var i = 0; i < items.length; i++) {
+        var t = (items[i].innerText || items[i].value || '').trim();
+        if (/regenerate/i.test(t)) return true;
+      }
+      return !!el.querySelector('.g-recaptcha, [data-sitekey]');
+    };
+    var anchor = pageContent.querySelector('#apikey')
+      || pageContent.querySelector('input[value^="RGAPI-"]')
+      || pageContent.querySelector('.g-recaptcha, [data-sitekey]');
+    if (!anchor) {
+      var bs = pageContent.querySelectorAll('button, input[type="submit"], a');
+      for (var j = 0; j < bs.length; j++) {
+        var bt = (bs[j].innerText || bs[j].value || '').trim();
+        if (/regenerate/i.test(bt)) { anchor = bs[j]; break; }
+      }
+    }
+    if (anchor) {
+      var target = anchor;
+      var node = anchor;
+      while (node && node !== pageContent) {
+        var cls = (node.className && typeof node.className === 'string') ? node.className : '';
+        var tag = (node.tagName || '').toLowerCase();
+        if (tag === 'form' || cls.indexOf('panel') >= 0 || cls.indexOf('card') >= 0 || cls.indexOf('row') >= 0) {
+          target = node;
+          if (hasBtn(node)) break;
+        }
+        node = node.parentElement;
+      }
+      var keep = new Set();
+      var p = target;
+      while (p && p !== pageContent) {
+        keep.add(p);
+        p = p.parentElement;
+      }
+      var walkHide = function(container) {
+        var children = container.children;
+        for (var c = 0; c < children.length; c++) {
+          var ch = children[c];
+          if (ch === target) continue;
+          if (keep.has(ch)) {
+            walkHide(ch);
+          } else {
+            if (!ch.getAttribute('data-agy-hidden')) {
+              ch.setAttribute('data-agy-hidden', '1');
+              ch.style.setProperty('display', 'none', 'important');
+            }
+          }
+        }
+      };
+      walkHide(pageContent);
+      if (!window.__agyScrolledTop) {
+        window.__agyScrolledTop = true;
+        window.scrollTo(0, 0);
+      }
+    }
+  }
+})();
+"""
+
+private const val RESTORE_MOBILE_CLEANUP_JS = """
+(function() {
+  var st = document.getElementById('agy-riot-mobile-style');
+  if (st && st.parentNode) st.parentNode.removeChild(st);
+  var hidden = document.querySelectorAll('[data-agy-hidden="1"]');
+  for (var i = 0; i < hidden.length; i++) {
+    hidden[i].removeAttribute('data-agy-hidden');
+    hidden[i].style.removeProperty('display');
+  }
+  window.__agyScrolledTop = false;
 })();
 """
 
@@ -91,10 +231,13 @@ fun RiotKeyRenewalScreen(
     var currentUrl by remember { mutableStateOf(RIOT_PORTAL_URL) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var hasSubmitted by remember { mutableStateOf(false) }
+    var hasAutoRedirectedToLogin by remember { mutableStateOf(false) }
+    var mobileCleanMode by remember { mutableStateOf(true) }
+    var portalSnapshot by remember { mutableStateOf<RiotPortalSnapshot?>(null) }
     var initialPortalKey by remember { mutableStateOf<String?>(null) }
     var candidateKey by remember { mutableStateOf<String?>(null) }
     var hintText by remember {
-        mutableStateOf("로그인 세션은 유지됩니다. 캡차 체크 후 [REGENERATE API KEY]를 누르면 자동 저장됩니다.")
+        mutableStateOf("포털 상태를 확인 중입니다... (모바일에서 숨겨진 로그인 메뉴를 자동 우회합니다)")
     }
     var hintIsHighlight by remember { mutableStateOf(false) }
 
@@ -154,32 +297,58 @@ fun RiotKeyRenewalScreen(
         }
     }
 
-    // Poll developer.riotgames.com DOM every second for newly regenerated RGAPI-... keys
+    // Poll portal DOM for login status, expiry info, mobile cleanup, and newly regenerated RGAPI-... keys
     LaunchedEffect(webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
         while (isActive && !hasSubmitted) {
-            delay(1000L)
-            val host = runCatching { Uri.parse(currentUrl).host?.lowercase() }.getOrNull()
+            delay(900L)
+            val host = runCatching { Uri.parse(currentUrl).host?.lowercase() }.getOrNull().orEmpty()
+            if (host.contains("auth.riotgames.com") || host.contains("authenticate.riotgames.com")) {
+                hintText = "Riot 계정 로그인 화면입니다. 로그인을 완료하면 자동으로 API 키 화면으로 이동합니다."
+                hintIsHighlight = false
+                continue
+            }
             if (host != RIOT_PORTAL_HOST) continue
-            wv.evaluateJavascript(DETECT_RIOT_KEY_JS) { rawResult ->
+
+            wv.evaluateJavascript(PROBE_RIOT_PORTAL_JS) { rawResult ->
                 if (hasSubmitted) return@evaluateJavascript
-                val detected = RiotKeyExtractor.extractFirstKey(rawResult) ?: return@evaluateJavascript
-                if (initialPortalKey == null) {
-                    initialPortalKey = detected
+                val snapshot = RiotKeyExtractor.parsePortalSnapshot(rawResult) ?: return@evaluateJavascript
+                portalSnapshot = snapshot
+
+                if (RiotKeyExtractor.shouldAutoRedirectToLogin(snapshot, hasAutoRedirectedToLogin)) {
+                    hasAutoRedirectedToLogin = true
+                    hintText = "모바일 포털에서 숨겨진 로그인 화면으로 자동 이동합니다..."
+                    hintIsHighlight = true
+                    wv.loadUrl(RIOT_LOGIN_URL)
+                    return@evaluateJavascript
                 }
-                when (RiotKeyExtractor.decideDomCapture(detected, latestSavedKey, initialPortalKey)) {
-                    KeyCaptureDecision.AUTO_APPLY -> submitKey(detected)
-                    KeyCaptureDecision.CANDIDATE_READY -> {
-                        candidateKey = detected
-                        hintText = "키 감지됨 (${RiotKeyExtractor.maskKey(detected)}) · 새 키로 발급했다면 아래 버튼을 누르거나 [REGENERATE]하세요."
-                        hintIsHighlight = true
+
+                if (mobileCleanMode && (snapshot.isLoggedIn || snapshot.hasRegenerateForm || snapshot.apiKey != null)) {
+                    wv.evaluateJavascript(MOBILE_CLEANUP_JS, null)
+                }
+
+                val detected = snapshot.apiKey
+                if (detected != null) {
+                    if (initialPortalKey == null) {
+                        initialPortalKey = detected
                     }
-                    KeyCaptureDecision.SAME_AS_SAVED -> {
-                        candidateKey = null
-                        hintText = "현재 표시된 키가 기존 키와 같습니다. 캡차 체크 후 [REGENERATE API KEY]를 눌러주세요."
-                        hintIsHighlight = false
+                    when (RiotKeyExtractor.decideDomCapture(detected, latestSavedKey, initialPortalKey)) {
+                        KeyCaptureDecision.AUTO_APPLY -> submitKey(detected)
+                        KeyCaptureDecision.CANDIDATE_READY -> {
+                            candidateKey = detected
+                            hintText = "키 감지됨 (${RiotKeyExtractor.maskKey(detected)}) · 새 키로 발급했다면 아래 버튼을 누르거나 [REGENERATE]하세요."
+                            hintIsHighlight = true
+                        }
+                        KeyCaptureDecision.SAME_AS_SAVED -> {
+                            candidateKey = null
+                            hintText = "현재 표시된 키가 기존 키와 같습니다. 캡차 체크 후 [REGENERATE API KEY]를 눌러주세요."
+                            hintIsHighlight = false
+                        }
+                        KeyCaptureDecision.IGNORE -> Unit
                     }
-                    KeyCaptureDecision.IGNORE -> Unit
+                } else if (snapshot.hasLoginLink && hasAutoRedirectedToLogin) {
+                    hintText = "로그인이 필요합니다. 상단 [로그인] 버튼을 눌러 Riot 계정으로 로그인해 주세요."
+                    hintIsHighlight = true
                 }
             }
         }
@@ -198,7 +367,7 @@ fun RiotKeyRenewalScreen(
                 .fillMaxWidth()
                 .height(48.dp)
                 .background(HextechColors.SurfaceDark)
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -208,19 +377,19 @@ fun RiotKeyRenewalScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(32.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(HextechColors.SurfaceElevated)
                         .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
                         .clickable { onDismiss() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("✕", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
+                    Text("✕", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
                 }
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Riot API 키 갱신",
-                    fontSize = 15.sp,
+                    text = "Riot 키 갱신",
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = HextechColors.HextechGold,
                     maxLines = 1,
@@ -228,10 +397,68 @@ fun RiotKeyRenewalScreen(
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(HextechColors.HextechGold.copy(alpha = 0.16f))
+                        .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                        .clickable {
+                            hintText = "Riot 로그인 화면으로 이동합니다..."
+                            hintIsHighlight = false
+                            webViewRef?.loadUrl(RIOT_LOGIN_URL)
+                        }
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "로그인",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.HextechGold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (mobileCleanMode) HextechColors.CosmicCyan.copy(alpha = 0.2f)
+                            else HextechColors.SurfaceElevated
+                        )
+                        .border(
+                            1.dp,
+                            if (mobileCleanMode) HextechColors.CosmicCyan else HextechColors.BorderSubtle,
+                            RoundedCornerShape(8.dp)
+                        )
+                        .clickable {
+                            val next = !mobileCleanMode
+                            mobileCleanMode = next
+                            val host = runCatching { Uri.parse(currentUrl).host?.lowercase() }.getOrNull()
+                            if (host == RIOT_PORTAL_HOST) {
+                                webViewRef?.evaluateJavascript(
+                                    if (next) MOBILE_CLEANUP_JS else RESTORE_MOBILE_CLEANUP_JS,
+                                    null
+                                )
+                            }
+                        }
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (mobileCleanMode) "정리 ON" else "정리 OFF",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (mobileCleanMode) HextechColors.CosmicCyan else HextechColors.TextSecondary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(HextechColors.SurfaceElevated)
                         .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
@@ -241,18 +468,18 @@ fun RiotKeyRenewalScreen(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("←", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
+                    Text("←", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
                 }
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(32.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(HextechColors.SurfaceElevated)
                         .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
                         .clickable { webViewRef?.reload() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("↻", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = HextechColors.CosmicCyan)
+                    Text("↻", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = HextechColors.CosmicCyan)
                 }
             }
         }
@@ -268,12 +495,10 @@ fun RiotKeyRenewalScreen(
             )
         }
 
-        // Compact instruction / detection status strip
-        Text(
-            text = hintText,
-            fontSize = 11.sp,
-            lineHeight = 15.sp,
-            color = if (hintIsHighlight) HextechColors.HextechGold else HextechColors.TextSecondary,
+        // Native parsed portal status & concise instruction strip
+        val expiryLabel = RiotKeyExtractor.formatPortalExpiryLabel(portalSnapshot?.expiryText)
+        val portalKeyMasked = portalSnapshot?.apiKey?.let { RiotKeyExtractor.maskKey(it) }
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(if (hintIsHighlight) HextechColors.WarningBg else HextechColors.SurfaceCard)
@@ -281,8 +506,34 @@ fun RiotKeyRenewalScreen(
                     width = 0.5.dp,
                     color = if (hintIsHighlight) HextechColors.HextechGold.copy(alpha = 0.5f) else HextechColors.BorderSubtle
                 )
-                .padding(horizontal = 12.dp, vertical = 7.dp)
-        )
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (portalKeyMasked != null || expiryLabel != null) {
+                val metaParts = buildList {
+                    if (portalKeyMasked != null) add("현재 키: $portalKeyMasked")
+                    if (expiryLabel != null) add(expiryLabel)
+                }
+                Text(
+                    text = metaParts.joinToString(" · "),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (expiryLabel != null && "만료됨" in expiryLabel) {
+                        HextechColors.DangerCrimson
+                    } else {
+                        HextechColors.CosmicCyan
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = hintText,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = if (hintIsHighlight) HextechColors.HextechGold else HextechColors.TextSecondary
+            )
+        }
 
         // Embedded Riot Developer Portal WebView
         AndroidView(
@@ -301,6 +552,9 @@ fun RiotKeyRenewalScreen(
                         loadsImagesAutomatically = true
                         useWideViewPort = true
                         loadWithOverviewMode = true
+                        setSupportZoom(true)
+                        builtInZoomControls = true
+                        displayZoomControls = false
                         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     }
 

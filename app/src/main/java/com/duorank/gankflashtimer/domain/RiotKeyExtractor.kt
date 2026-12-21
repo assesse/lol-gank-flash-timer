@@ -1,5 +1,16 @@
 package com.duorank.gankflashtimer.domain
 
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+
+data class RiotPortalSnapshot(
+    val isLoggedIn: Boolean = false,
+    val hasLoginLink: Boolean = false,
+    val apiKey: String? = null,
+    val expiryText: String? = null,
+    val hasRegenerateForm: Boolean = false
+)
+
 enum class KeyCaptureDecision {
     IGNORE,
     SAME_AS_SAVED,
@@ -86,6 +97,60 @@ object RiotKeyExtractor {
                 val hours = (elapsedMs / ONE_HOUR_MS).toInt().coerceAtLeast(24)
                 "마지막 갱신: ${hours}시간 전 (만료 예상 · 갱신 필요)"
             }
+        }
+    }
+
+    fun parsePortalSnapshot(rawJsResult: String?): RiotPortalSnapshot? {
+        if (rawJsResult.isNullOrBlank() || rawJsResult.trim() == "null") return null
+        return runCatching {
+            val outer = JsonParser.parseString(rawJsResult)
+            val obj: JsonObject = when {
+                outer.isJsonObject -> outer.asJsonObject
+                outer.isJsonPrimitive && outer.asJsonPrimitive.isString -> {
+                    val inner = JsonParser.parseString(outer.asString)
+                    if (inner.isJsonObject) inner.asJsonObject else return null
+                }
+                else -> return null
+            }
+
+            val loggedIn = obj.get("loggedIn")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
+            val hasLoginLink = obj.get("hasLoginLink")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
+            val rawKey = obj.get("apiKey")?.takeIf { !it.isJsonNull }?.asString
+            val rawExpiry = obj.get("expiryText")?.takeIf { !it.isJsonNull }?.asString
+            val hasRegenerateForm = obj.get("hasRegenerateForm")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
+
+            RiotPortalSnapshot(
+                isLoggedIn = loggedIn,
+                hasLoginLink = hasLoginLink,
+                apiKey = extractFirstKey(rawKey),
+                expiryText = rawExpiry?.trim()?.takeIf { it.isNotEmpty() },
+                hasRegenerateForm = hasRegenerateForm
+            )
+        }.getOrNull()
+    }
+
+    fun shouldAutoRedirectToLogin(
+        snapshot: RiotPortalSnapshot,
+        alreadyRedirected: Boolean
+    ): Boolean {
+        return !alreadyRedirected &&
+            snapshot.hasLoginLink &&
+            !snapshot.isLoggedIn &&
+            !snapshot.hasRegenerateForm &&
+            snapshot.apiKey == null
+    }
+
+    fun formatPortalExpiryLabel(expiryText: String?): String? {
+        val cleaned = expiryText
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val lower = cleaned.lowercase()
+        return if ("expired" in lower && "not expired" !in lower) {
+            "포털 키 만료됨 (아래에서 재발급 필요)"
+        } else {
+            "포털 만료: ${cleaned.take(64)}"
         }
     }
 }

@@ -2,8 +2,10 @@ package com.duorank.gankflashtimer
 
 import com.duorank.gankflashtimer.domain.KeyCaptureDecision
 import com.duorank.gankflashtimer.domain.RiotKeyExtractor
+import com.duorank.gankflashtimer.domain.RiotPortalSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -99,6 +101,52 @@ class RiotKeyRenewalTest {
         assertEquals(
             "마지막 갱신: 25시간 전 (만료 예상 · 갱신 필요)",
             RiotKeyExtractor.formatKeyAgeHint(base, base + 25 * 3_600_000L)
+        )
+    }
+
+    @Test
+    fun parsePortalSnapshot_supportsRawAndDoubleEncodedJson() {
+        val rawJson = """{"loggedIn":true,"hasLoginLink":false,"apiKey":"${sampleKeyA.lowercase()}","expiryText":"Expired on Dec 20","hasRegenerateForm":true}"""
+        val parsedRaw = RiotKeyExtractor.parsePortalSnapshot(rawJson)
+        assertNotNull(parsedRaw)
+        assertTrue(parsedRaw!!.isLoggedIn)
+        assertFalse(parsedRaw.hasLoginLink)
+        assertEquals(sampleKeyA, parsedRaw.apiKey)
+        assertEquals("Expired on Dec 20", parsedRaw.expiryText)
+        assertTrue(parsedRaw.hasRegenerateForm)
+
+        val doubleEncoded = "\"{\\\"loggedIn\\\":false,\\\"hasLoginLink\\\":true,\\\"apiKey\\\":\\\"\\\",\\\"expiryText\\\":\\\"\\\",\\\"hasRegenerateForm\\\":false}\""
+        val parsedEscaped = RiotKeyExtractor.parsePortalSnapshot(doubleEncoded)
+        assertNotNull(parsedEscaped)
+        assertFalse(parsedEscaped!!.isLoggedIn)
+        assertTrue(parsedEscaped.hasLoginLink)
+        assertNull(parsedEscaped.apiKey)
+        assertNull(parsedEscaped.expiryText)
+        assertFalse(parsedEscaped.hasRegenerateForm)
+
+        assertNull(RiotKeyExtractor.parsePortalSnapshot(null))
+        assertNull(RiotKeyExtractor.parsePortalSnapshot("null"))
+        assertNull(RiotKeyExtractor.parsePortalSnapshot("not json"))
+    }
+
+    @Test
+    fun shouldAutoRedirectToLogin_andFormatPortalExpiryLabel() {
+        val loggedOut = RiotPortalSnapshot(isLoggedIn = false, hasLoginLink = true, apiKey = null, hasRegenerateForm = false)
+        assertTrue(RiotKeyExtractor.shouldAutoRedirectToLogin(loggedOut, alreadyRedirected = false))
+        assertFalse(RiotKeyExtractor.shouldAutoRedirectToLogin(loggedOut, alreadyRedirected = true))
+
+        val loggedIn = RiotPortalSnapshot(isLoggedIn = true, hasLoginLink = false, apiKey = sampleKeyA, hasRegenerateForm = true)
+        assertFalse(RiotKeyExtractor.shouldAutoRedirectToLogin(loggedIn, alreadyRedirected = false))
+
+        assertNull(RiotKeyExtractor.formatPortalExpiryLabel(null))
+        assertNull(RiotKeyExtractor.formatPortalExpiryLabel("   "))
+        assertEquals(
+            "포털 키 만료됨 (아래에서 재발급 필요)",
+            RiotKeyExtractor.formatPortalExpiryLabel("Expired on Dec 20, 2026")
+        )
+        assertEquals(
+            "포털 만료: Expires: Mon, Dec 22, 2026 10:00 AM",
+            RiotKeyExtractor.formatPortalExpiryLabel("Expires:\n  Mon, Dec 22, 2026 10:00 AM")
         )
     }
 }
