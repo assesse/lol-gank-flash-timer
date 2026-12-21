@@ -109,10 +109,11 @@ class GeminiAudioRecorder(
                 throw IllegalStateException("마이크 초기화를 시작할 수 없습니다.")
             }
 
+            var lastNsEnabled = (sensitivityProvider() != VoiceSensitivity.HIGH)
             if (NoiseSuppressor.isAvailable()) {
                 noiseSuppressor = runCatching { NoiseSuppressor.create(recorder.audioSessionId) }
                     .getOrNull()
-                    ?.apply { enabled = true }
+                    ?.apply { enabled = lastNsEnabled }
             }
             if (AcousticEchoCanceler.isAvailable()) {
                 echoCanceler = runCatching { AcousticEchoCanceler.create(recorder.audioSessionId) }
@@ -140,9 +141,16 @@ class GeminiAudioRecorder(
                     continue
                 }
 
+                val currentSens = sensitivityProvider()
+                val shouldEnableNs = (currentSens != VoiceSensitivity.HIGH)
+                if (shouldEnableNs != lastNsEnabled) {
+                    lastNsEnabled = shouldEnableNs
+                    runCatching { noiseSuppressor?.enabled = shouldEnableNs }
+                }
+
                 val slice = if (read == frameSize) frame else frame.copyOf(read)
                 val wasSpeaking = detector.isSpeaking
-                val completed = detector.processFrame(slice, sensitivityProvider())
+                val completed = detector.processFrame(slice, currentSens)
                 val nowSpeaking = detector.isSpeaking
 
                 if (!wasSpeaking && nowSpeaking) {

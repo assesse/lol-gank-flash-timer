@@ -16,15 +16,15 @@ enum class VoiceSensitivity(
 ) {
     HIGH(
         labelKo = "민감",
-        minOnsetRms = 650.0,
-        minSustainRms = 320.0,
-        onsetMultiplier = 2.05,
-        sustainMultiplier = 1.30,
-        minActiveSpeechFrames = 8,
-        minClipRms = 430.0,
-        minLoudFrameRms = 650.0,
-        minLoudFrames = 5,
-        minPeakToFloorRatio = 1.65
+        minOnsetRms = 260.0,
+        minSustainRms = 140.0,
+        onsetMultiplier = 1.65,
+        sustainMultiplier = 1.18,
+        minActiveSpeechFrames = 6,
+        minClipRms = 170.0,
+        minLoudFrameRms = 260.0,
+        minLoudFrames = 4,
+        minPeakToFloorRatio = 1.35
     ),
     BALANCED(
         labelKo = "표준",
@@ -123,7 +123,8 @@ class AdaptiveSpeechDetector(
             } else {
                 onsetStreak = 0
                 // Adapt noise floor slowly only during quiet/ambient background frames
-                noiseFloorRms = (noiseFloorRms * 0.94 + rms * 0.06).coerceIn(150.0, 4500.0)
+                val minFloor = if (sensitivity == VoiceSensitivity.HIGH) 80.0 else 150.0
+                noiseFloorRms = (noiseFloorRms * 0.94 + rms * 0.06).coerceIn(minFloor, 4500.0)
             }
             return null
         }
@@ -166,7 +167,9 @@ class AdaptiveSpeechDetector(
         val clipRms = computeRms(samples)
         if (clipRms < sensitivity.minClipRms) return false
 
-        val loudFrameThreshold = maxOf(sensitivity.minLoudFrameRms, noiseFloorRms * LOUD_FRAME_NOISE_MULT)
+        val loudMult = if (sensitivity == VoiceSensitivity.HIGH) 1.40 else LOUD_FRAME_NOISE_MULT
+        val minFloor = if (sensitivity == VoiceSensitivity.HIGH) 80.0 else 150.0
+        val loudFrameThreshold = maxOf(sensitivity.minLoudFrameRms, noiseFloorRms * loudMult)
         var maxFrameRms = 0.0
         var loudFrames = 0
         var loudZcrSum = 0.0
@@ -193,7 +196,7 @@ class AdaptiveSpeechDetector(
             pos += frameSize
         }
         if (loudFrames < sensitivity.minLoudFrames) return false
-        val peakToFloor = maxFrameRms / noiseFloorRms.coerceAtLeast(150.0)
+        val peakToFloor = maxFrameRms / noiseFloorRms.coerceAtLeast(minFloor)
         if (peakToFloor < sensitivity.minPeakToFloorRatio) return false
         val avgLoudZcr = loudZcrSum / loudFrames.toDouble()
         return avgLoudZcr >= MIN_LOUD_ZCR

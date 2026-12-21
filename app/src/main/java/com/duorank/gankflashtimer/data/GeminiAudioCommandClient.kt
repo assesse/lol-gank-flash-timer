@@ -236,8 +236,8 @@ class GeminiAudioCommandClient {
             val a = abs(s.toInt())
             if (a > maxAbs) maxAbs = a
         }
-        if (maxAbs !in 700..20000) return pcmSamples
-        val gain = (22000.0 / maxAbs.toDouble()).coerceAtMost(6.0)
+        if (maxAbs !in 220..20000) return pcmSamples
+        val gain = (22000.0 / maxAbs.toDouble()).coerceAtMost(14.0)
         return ShortArray(pcmSamples.size) { i ->
             (pcmSamples[i].toDouble() * gain).roundToInt()
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
