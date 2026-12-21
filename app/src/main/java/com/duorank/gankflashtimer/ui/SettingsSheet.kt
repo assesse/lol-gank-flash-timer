@@ -137,7 +137,8 @@ fun SettingsSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = HextechColors.SurfaceDark,
-        contentColor = HextechColors.TextPrimary
+        contentColor = HextechColors.TextPrimary,
+        shape = AppShapes.Card
     ) {
         Column(
             modifier = Modifier
@@ -182,9 +183,9 @@ fun SettingsSheet(
                     if (settings.riotAccounts.isNotEmpty()) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
+                                .clip(AppShapes.Chip)
                                 .background(HextechColors.HextechGold.copy(alpha = 0.16f))
-                                .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.55f), RoundedCornerShape(7.dp))
+                                .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.55f), AppShapes.Chip)
                                 .clickable {
                                     showAddAccountForm = !showAddAccountForm
                                     addAccountError = null
@@ -209,7 +210,7 @@ fun SettingsSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(AppShapes.Card)
                                     .background(
                                         if (isActive) HextechColors.HextechGold.copy(alpha = 0.14f)
                                         else HextechColors.SurfaceElevated
@@ -217,7 +218,7 @@ fun SettingsSheet(
                                     .border(
                                         width = if (isActive) 1.4.dp else 1.dp,
                                         color = if (isActive) HextechColors.HextechGold else HextechColors.BorderSubtle,
-                                        shape = RoundedCornerShape(10.dp)
+                                        shape = AppShapes.Card
                                     )
                                     .clickable { onSelectRiotAccount(account) }
                                     .padding(horizontal = 10.dp, vertical = 9.dp),
@@ -232,7 +233,7 @@ fun SettingsSheet(
                                     if (isActive) {
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(5.dp))
+                                                .clip(AppShapes.Chip)
                                                 .background(HextechColors.HextechGold)
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                         ) {
@@ -255,9 +256,9 @@ fun SettingsSheet(
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFF2B141A))
-                                        .border(1.dp, Color(0xFF7F1D1D).copy(alpha = 0.8f), RoundedCornerShape(6.dp))
+                                        .clip(AppShapes.Chip)
+                                        .background(HextechColors.DangerBg)
+                                        .border(1.dp, HextechColors.DangerBorder.copy(alpha = 0.8f), AppShapes.Chip)
                                         .clickable { onRemoveRiotAccount(account) }
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
@@ -265,7 +266,7 @@ fun SettingsSheet(
                                         text = "✕",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFFCA5A5)
+                                        color = HextechColors.DangerTextSoft
                                     )
                                 }
                             }
@@ -297,7 +298,7 @@ fun SettingsSheet(
                                 placeholder = { Text("예: 내닉네임#KR1", color = HextechColors.TextMuted) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = AppShapes.Card,
                                 colors = fieldColors
                             )
                             Button(
@@ -311,7 +312,7 @@ fun SettingsSheet(
                                     }
                                 },
                                 enabled = newAccountDraft.isNotBlank(),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = AppShapes.Card,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 15.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = HextechColors.HextechGold,
@@ -344,7 +345,7 @@ fun SettingsSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = AppShapes.Card,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = HextechColors.HextechGold.copy(alpha = 0.16f),
                         contentColor = HextechColors.HextechGold
@@ -409,7 +410,7 @@ fun SettingsSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(AppShapes.Control)
                         .clickable { expandRiotManual = !expandRiotManual }
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -445,13 +446,13 @@ fun SettingsSheet(
                                 placeholder = { Text("RGAPI-...", color = HextechColors.TextMuted) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = AppShapes.Card,
                                 colors = fieldColors
                             )
                             OutlinedButton(
                                 onClick = { onTestRiot(riotKey, settings.riotPlatform) },
                                 enabled = !isTestingRiot && riotKey.isNotBlank(),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = AppShapes.Card,
                                 modifier = Modifier.height(52.dp)
                             ) {
                                 Text(
@@ -498,7 +499,7 @@ fun SettingsSheet(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(9.dp))
+                                .clip(AppShapes.Control)
                                 .background(
                                     if (selected) HextechColors.CosmicCyan.copy(alpha = 0.20f)
                                     else HextechColors.SurfaceElevated
@@ -506,7 +507,7 @@ fun SettingsSheet(
                                 .border(
                                     width = if (selected) 1.5.dp else 1.dp,
                                     color = if (selected) HextechColors.CosmicCyan else HextechColors.BorderSubtle,
-                                    shape = RoundedCornerShape(9.dp)
+                                    shape = AppShapes.Control
                                 )
                                 .clickable { onSelectVoiceSensitivity(sens) }
                                 .padding(vertical = 9.dp),
@@ -542,7 +543,7 @@ fun SettingsSheet(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(9.dp))
+                                .clip(AppShapes.Control)
                                 .background(
                                     if (selected) HextechColors.HextechGold.copy(alpha = 0.22f)
                                     else HextechColors.SurfaceElevated
@@ -550,7 +551,7 @@ fun SettingsSheet(
                                 .border(
                                     width = if (selected) 1.5.dp else 1.dp,
                                     color = if (selected) HextechColors.HextechGold else HextechColors.BorderSubtle,
-                                    shape = RoundedCornerShape(9.dp)
+                                    shape = AppShapes.Control
                                 )
                                 .clickable { onSelectVoiceTone(tone) }
                                 .padding(vertical = 9.dp),
@@ -576,7 +577,7 @@ fun SettingsSheet(
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = AppShapes.Card,
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Icon(
@@ -599,7 +600,7 @@ fun SettingsSheet(
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = AppShapes.Card,
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Icon(
@@ -641,12 +642,12 @@ fun SettingsSheet(
                 headerAction = {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
+                            .clip(AppShapes.Chip)
                             .background(if (autoSave) HextechColors.SafeEmerald.copy(alpha = 0.2f) else HextechColors.SurfaceElevated)
                             .border(
                                 width = 1.dp,
                                 color = if (autoSave) HextechColors.SafeEmerald else HextechColors.BorderSubtle,
-                                shape = RoundedCornerShape(7.dp)
+                                shape = AppShapes.Chip
                             )
                             .clickable { onToggleAutoSaveVoice(!autoSave) }
                             .padding(horizontal = 7.dp, vertical = 3.dp)
@@ -673,9 +674,9 @@ fun SettingsSheet(
                     if (voiceRecordings.isNotEmpty()) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(Color(0xFF2B141A))
-                                .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
+                                .clip(AppShapes.Chip)
+                                .background(HextechColors.DangerBg)
+                                .border(1.dp, HextechColors.DangerBorder, AppShapes.Chip)
                                 .clickable { onClearVoiceRecordings() }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
@@ -683,7 +684,7 @@ fun SettingsSheet(
                                 text = "전체 삭제",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFFCA5A5)
+                                color = HextechColors.DangerTextSoft
                             )
                         }
                     }
@@ -720,9 +721,9 @@ fun SettingsSheet(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(9.dp))
+                                    .clip(AppShapes.Control)
                                     .background(HextechColors.SurfaceElevated)
-                                    .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(9.dp))
+                                    .border(1.dp, HextechColors.BorderSubtle, AppShapes.Control)
                                     .padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
@@ -732,9 +733,9 @@ fun SettingsSheet(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(5.dp))
+                                            .clip(AppShapes.Chip)
                                             .background(statusColor.copy(alpha = 0.2f))
-                                            .border(1.dp, statusColor.copy(alpha = 0.65f), RoundedCornerShape(5.dp))
+                                            .border(1.dp, statusColor.copy(alpha = 0.65f), AppShapes.Chip)
                                             .padding(horizontal = 5.dp, vertical = 1.dp)
                                     ) {
                                         Text(
@@ -765,9 +766,9 @@ fun SettingsSheet(
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(7.dp))
-                                            .background(Color(0xFF102837))
-                                            .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.6f), RoundedCornerShape(7.dp))
+                                            .clip(AppShapes.Chip)
+                                            .background(HextechColors.CyanSurface)
+                                            .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.6f), AppShapes.Chip)
                                             .clickable { onPlayVoiceRecording(rec) }
                                             .padding(vertical = 6.dp),
                                         contentAlignment = Alignment.Center
@@ -777,9 +778,9 @@ fun SettingsSheet(
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(7.dp))
+                                            .clip(AppShapes.Chip)
                                             .background(HextechColors.SurfaceDark)
-                                            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(7.dp))
+                                            .border(1.dp, HextechColors.BorderSubtle, AppShapes.Chip)
                                             .clickable { onShareVoiceRecording(rec) }
                                             .padding(vertical = 6.dp),
                                         contentAlignment = Alignment.Center
@@ -788,14 +789,14 @@ fun SettingsSheet(
                                     }
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(7.dp))
-                                            .background(Color(0xFF2B141A))
-                                            .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
+                                            .clip(AppShapes.Chip)
+                                            .background(HextechColors.DangerBg)
+                                            .border(1.dp, HextechColors.DangerBorder, AppShapes.Chip)
                                             .clickable { onDeleteVoiceRecording(rec.id) }
                                             .padding(horizontal = 12.dp, vertical = 6.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("✕", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
+                                        Text("✕", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = HextechColors.DangerTextSoft)
                                     }
                                 }
                             }
@@ -805,7 +806,7 @@ fun SettingsSheet(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(AppShapes.Control)
                                     .background(HextechColors.SurfaceElevated)
                                     .clickable { showAllRecordings = !showAllRecordings }
                                     .padding(vertical = 7.dp),
@@ -853,7 +854,7 @@ fun SettingsSheet(
                     },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = AppShapes.Card,
                     colors = fieldColors
                 )
 
@@ -869,13 +870,13 @@ fun SettingsSheet(
                         placeholder = { Text("gemini-3.8-flash", color = HextechColors.TextMuted, fontSize = 12.sp) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = AppShapes.Card,
                         colors = fieldColors
                     )
                     OutlinedButton(
                         onClick = { onTestGemini(geminiKey) },
                         enabled = !isTestingGemini && geminiKey.isNotBlank(),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = AppShapes.Card,
                         modifier = Modifier.height(52.dp)
                     ) {
                         Text(
@@ -918,7 +919,7 @@ fun SettingsSheet(
                             modifier = Modifier
                                 .weight(1.3f)
                                 .height(42.dp),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = AppShapes.Card
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_hex_update),
@@ -945,7 +946,7 @@ fun SettingsSheet(
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp),
-                        shape = RoundedCornerShape(10.dp)
+                        shape = AppShapes.Card
                     ) {
                         Text(
                             text = if (isCheckingUpdate) "확인 중..." else "업데이트 확인",
@@ -992,7 +993,7 @@ fun SettingsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
-                shape = RoundedCornerShape(12.dp),
+                shape = AppShapes.Card,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = HextechColors.HextechGold,
                     contentColor = Color(0xFF0A0E14)
@@ -1024,9 +1025,9 @@ private fun SettingsSectionCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(AppShapes.Card)
             .background(HextechColors.SurfaceCard)
-            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(14.dp))
+            .border(1.dp, HextechColors.BorderSubtle, AppShapes.Card)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1059,9 +1060,9 @@ private fun SettingsSectionCard(
                 if (badgeText != null) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
+                            .clip(AppShapes.Chip)
                             .background(badgeColor.copy(alpha = 0.16f))
-                            .border(0.8.dp, badgeColor.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+                            .border(0.8.dp, badgeColor.copy(alpha = 0.55f), AppShapes.Chip)
                             .padding(horizontal = 6.dp, vertical = 1.dp)
                     ) {
                         Text(

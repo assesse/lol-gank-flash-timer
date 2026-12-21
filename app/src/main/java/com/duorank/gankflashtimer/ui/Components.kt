@@ -169,9 +169,9 @@ fun SummonerRiftMinimap(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF0B141D))
-            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(14.dp))
+            .clip(AppShapes.Card)
+            .background(HextechColors.BgObsidian)
+            .border(1.dp, HextechColors.BorderSubtle, AppShapes.Card)
             .pointerInput(ourTeamSide, startSide, gameTimeSec) {
                 detectTapGestures { tap ->
                     val nx = tap.x / size.width.toFloat()
@@ -208,17 +208,17 @@ fun SummonerRiftMinimap(
             val h = size.height
             fun pt(p: MapPoint) = Offset(p.x * w, p.y * h)
 
-            // Jungle quadrant subtle terrain blocks
+            // Jungle quadrant subtle terrain blocks (Tactical OLED)
             drawRoundRect(
-                color = Color(0xFF11212B),
+                color = Color(0xFF0A0F16),
                 topLeft = Offset(w * 0.14f, h * 0.14f),
                 size = Size(w * 0.72f, h * 0.72f),
-                cornerRadius = CornerRadius(w * 0.08f, h * 0.08f)
+                cornerRadius = CornerRadius(w * 0.06f, h * 0.06f)
             )
 
             // River diagonal (top-left to bottom-right)
             drawLine(
-                color = Color(0xFF153448),
+                color = Color(0xFF0F2430),
                 start = Offset(w * 0.18f, h * 0.18f),
                 end = Offset(w * 0.82f, h * 0.82f),
                 strokeWidth = w * 0.085f,
@@ -226,7 +226,7 @@ fun SummonerRiftMinimap(
             )
 
             // Outer Lanes (Top, Bot, Mid)
-            val laneColor = Color(0xFF283A4E)
+            val laneColor = Color(0xFF1E293B)
             val laneStroke = w * 0.042f
             // Top lane
             drawLine(laneColor, Offset(w * 0.10f, h * 0.82f), Offset(w * 0.10f, h * 0.10f), laneStroke, StrokeCap.Round)
@@ -250,8 +250,8 @@ fun SummonerRiftMinimap(
             )
 
             // Dragon & Baron pits
-            drawCircle(color = Color(0xFF1F4C66), radius = w * 0.032f, center = Offset(w * 0.34f, h * 0.36f))
-            drawCircle(color = Color(0xFF1F4C66), radius = w * 0.032f, center = Offset(w * 0.66f, h * 0.64f))
+            drawCircle(color = HextechColors.CosmicCyan.copy(alpha = 0.25f), radius = w * 0.032f, center = Offset(w * 0.34f, h * 0.36f))
+            drawCircle(color = HextechColors.UltViolet.copy(alpha = 0.25f), radius = w * 0.032f, center = Offset(w * 0.66f, h * 0.64f))
 
             // Bot lane highlight ring (Always visible anchor)
             val botCenter = pt(JungleTrackerEngine.BOT_CLASH_POINT)
@@ -288,12 +288,12 @@ fun SummonerRiftMinimap(
             val botSelected = startSide == EnemyStartSide.BOT_SIDE
 
             drawCircle(
-                color = if (topSelected) HextechColors.HextechGold else Color(0xFF2B3E54),
+                color = if (topSelected) HextechColors.PrimaryAccent else Color(0xFF223044),
                 radius = if (topSelected) w * 0.052f else w * 0.04f,
                 center = topPos
             )
             drawCircle(
-                color = if (botSelected) HextechColors.HextechGold else Color(0xFF2B3E54),
+                color = if (botSelected) HextechColors.PrimaryAccent else Color(0xFF223044),
                 radius = if (botSelected) w * 0.052f else w * 0.04f,
                 center = botPos
             )
@@ -432,15 +432,15 @@ fun ChampionPickerSheet(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(AppShapes.Control)
                                 .background(
-                                    if (isSelf) HextechColors.HextechGold.copy(alpha = 0.25f)
+                                    if (isSelf) HextechColors.PrimaryAccent.copy(alpha = 0.2f)
                                     else HextechColors.SurfaceElevated
                                 )
                                 .border(
                                     width = 1.dp,
-                                    color = if (isSelf) HextechColors.HextechGold else HextechColors.BorderSubtle,
-                                    shape = RoundedCornerShape(8.dp)
+                                    color = if (isSelf) HextechColors.PrimaryAccent else HextechColors.BorderSubtle,
+                                    shape = AppShapes.Control
                                 )
                                 .clickable(enabled = !isSelf) { onSwapWithRole(target) }
                                 .padding(vertical = 6.dp),
@@ -463,7 +463,7 @@ fun ChampionPickerSheet(
                 placeholder = { Text("초성·이름 검색 (예: ㅈㅎ, 자헨, 카이사)", color = HextechColors.TextMuted, fontSize = 13.sp) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = AppShapes.Control,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = HextechColors.HextechGold,
                     unfocusedBorderColor = HextechColors.BorderSubtle,
@@ -482,7 +482,7 @@ fun ChampionPickerSheet(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(AppShapes.Card)
                             .clickable { onSelect(champ) }
                             .padding(vertical = 6.dp, horizontal = 2.dp)
                     ) {

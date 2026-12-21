@@ -99,7 +99,7 @@ fun SetupScreen(
                     contentDescription = null,
                     modifier = Modifier
                         .size(26.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(AppShapes.Chip)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
@@ -117,9 +117,9 @@ fun SetupScreen(
                 // Team side selector pill
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(AppShapes.Control)
                         .background(HextechColors.SurfaceElevated)
-                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(10.dp))
+                        .border(1.dp, HextechColors.BorderSubtle, AppShapes.Control)
                         .padding(2.dp)
                 ) {
                     TeamSidePill(
@@ -139,9 +139,9 @@ fun SetupScreen(
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(AppShapes.Control)
                         .background(HextechColors.SurfaceElevated)
-                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(10.dp))
+                        .border(1.dp, HextechColors.BorderSubtle, AppShapes.Control)
                         .clickable { onOpenSettings() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -163,9 +163,9 @@ fun SetupScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(AppShapes.Control)
                     .background(HextechColors.WarningBg)
-                    .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                    .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.65f), AppShapes.Control)
                     .clickable { onOpenUpdateDialog() }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -198,7 +198,7 @@ fun SetupScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
+                        .clip(AppShapes.Chip)
                         .background(HextechColors.HextechGold)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center
@@ -207,7 +207,7 @@ fun SetupScreen(
                         text = if (uiState.isDownloadingUpdate) "보기" else "업데이트",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF0A0E14)
+                        color = HextechColors.OnAccent
                     )
                 }
             }
@@ -223,9 +223,9 @@ fun SetupScreen(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(AppShapes.Card)
                     .background(HextechColors.SurfaceElevated)
-                    .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.55f), AppShapes.Card)
                     .clickable(enabled = !uiState.isScanning) { onCaptureLoadingScreen() },
                 contentAlignment = Alignment.Center
             ) {
@@ -270,9 +270,9 @@ fun SetupScreen(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(AppShapes.Card)
                     .background(HextechColors.SurfaceElevated)
-                    .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(12.dp))
+                    .border(1.dp, HextechColors.BorderSubtle, AppShapes.Card)
                     .clickable(enabled = !uiState.isScanning) { onPickGalleryPhoto() },
                 contentAlignment = Alignment.Center
             ) {
@@ -287,9 +287,9 @@ fun SetupScreen(
             Box(
                 modifier = Modifier
                     .height(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(AppShapes.Card)
                     .background(HextechColors.SurfaceElevated)
-                    .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.5f), AppShapes.Card)
                     .clickable(enabled = !uiState.isScanning) {
                         if (uiState.settings.myRiotId.isBlank()) {
                             showRiotIdPrompt = true
@@ -332,9 +332,9 @@ fun SetupScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(AppShapes.Control)
                             .background(HextechColors.WarningBg)
-                            .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                            .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.45f), AppShapes.Control)
                             .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -358,9 +358,9 @@ fun SetupScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(AppShapes.Control)
                             .background(HextechColors.DangerBg)
-                            .border(1.dp, HextechColors.DangerCrimson.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                            .border(1.dp, HextechColors.DangerCrimson.copy(alpha = 0.45f), AppShapes.Control)
                             .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -373,9 +373,9 @@ fun SetupScreen(
                         )
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
+                                .clip(AppShapes.Chip)
                                 .background(HextechColors.HextechGold.copy(alpha = 0.18f))
-                                .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
+                                .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.7f), AppShapes.Chip)
                                 .clickable { onOpenRiotKeyRenewal() }
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             contentAlignment = Alignment.Center
@@ -409,7 +409,7 @@ fun SetupScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(AppShapes.Control)
                             .background(if (isErr) HextechColors.DangerBg else HextechColors.SafeBg)
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     )
@@ -423,9 +423,9 @@ fun SetupScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(AppShapes.Card)
                     .background(HextechColors.SurfaceCard)
-                    .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(12.dp))
+                    .border(1.dp, HextechColors.BorderSubtle, AppShapes.Card)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -479,9 +479,9 @@ fun SetupScreen(
                 Spacer(modifier = Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(AppShapes.Control)
                         .background(HextechColors.SurfaceElevated)
-                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
+                        .border(1.dp, HextechColors.BorderSubtle, AppShapes.Control)
                         .clickable { onSwapScannedTeams() }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
@@ -517,7 +517,7 @@ fun SetupScreen(
                 },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(12.dp),
+                shape = AppShapes.Card,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = HextechColors.HextechGold,
                     unfocusedBorderColor = HextechColors.BorderSubtle,
@@ -584,12 +584,12 @@ fun SetupScreen(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(AppShapes.Card)
                         .background(if (isSelected) HextechColors.HextechGold.copy(alpha = 0.16f) else HextechColors.SurfaceCard)
                         .border(
                             width = if (isSelected) 1.5.dp else 1.dp,
                             color = if (isSelected) HextechColors.HextechGold else HextechColors.BorderSubtle,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = AppShapes.Card
                         )
                         .clickable { onSelectEnemyJungler(champ) }
                         .padding(vertical = 8.dp, horizontal = 4.dp)
@@ -627,9 +627,9 @@ fun SetupScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(AppShapes.Card)
                 .background(HextechColors.SurfaceElevated)
-                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(14.dp))
+                .border(1.dp, HextechColors.BorderSubtle, AppShapes.Card)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -672,11 +672,11 @@ fun SetupScreen(
 
             Button(
                 onClick = onStartGame,
-                shape = RoundedCornerShape(12.dp),
+                shape = AppShapes.Card,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = HextechColors.HextechGold,
-                    contentColor = Color(0xFF0A0E14)
+                    contentColor = HextechColors.OnAccent
                 )
             ) {
                 Text(
@@ -737,7 +737,7 @@ private fun TeamSidePill(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(AppShapes.Control)
             .background(if (selected) activeColor.copy(alpha = 0.28f) else Color.Transparent)
             .clickable { onClick() }
             .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -760,12 +760,12 @@ private fun FilterChipButton(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(AppShapes.Chip)
             .background(if (selected) HextechColors.HextechGold.copy(alpha = 0.2f) else HextechColors.SurfaceElevated)
             .border(
                 width = 1.dp,
                 color = if (selected) HextechColors.HextechGold else HextechColors.BorderSubtle,
-                shape = RoundedCornerShape(20.dp)
+                shape = AppShapes.Chip
             )
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 6.dp)

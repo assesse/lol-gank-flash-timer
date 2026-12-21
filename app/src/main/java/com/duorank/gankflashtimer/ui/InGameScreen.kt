@@ -160,9 +160,9 @@ fun InGameScreen(
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(AppShapes.Control)
                         .background(HextechColors.SurfaceElevated)
-                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(9.dp))
+                        .border(1.dp, HextechColors.BorderSubtle, AppShapes.Control)
                         .clickable { onBackToSetup() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -174,12 +174,12 @@ fun InGameScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(11.dp))
+                        .clip(AppShapes.Card)
                         .background(HextechColors.SurfaceElevated)
                         .border(
                             width = 1.dp,
-                            color = if (uiState.isGameClockRunning) HextechColors.SafeEmerald.copy(alpha = 0.65f) else HextechColors.BorderSubtle,
-                            shape = RoundedCornerShape(11.dp)
+                            color = if (uiState.isGameClockRunning) HextechColors.SafeEmerald.copy(alpha = 0.7f) else HextechColors.BorderSubtle,
+                            shape = AppShapes.Card
                         )
                         .padding(horizontal = 4.dp, vertical = 3.dp)
                 ) {
@@ -188,7 +188,7 @@ fun InGameScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(AppShapes.Chip)
                             .combinedClickable(
                                 onClick = onToggleGameClock,
                                 onLongClick = onResetGameClock
@@ -221,9 +221,9 @@ fun InGameScreen(
                     if (uiState.gameTimeSec < 75) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(HextechColors.HextechGold.copy(alpha = 0.2f))
-                                .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
+                                .clip(AppShapes.Chip)
+                                .background(HextechColors.PrimaryAccent.copy(alpha = 0.16f))
+                                .border(1.dp, HextechColors.PrimaryAccent.copy(alpha = 0.65f), AppShapes.Chip)
                                 .clickable { onSyncClock55() }
                                 .padding(horizontal = 6.dp, vertical = 4.dp)
                         ) {
@@ -231,7 +231,7 @@ fun InGameScreen(
                                 text = "0:55",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = HextechColors.HextechGold
+                                color = HextechColors.PrimaryAccent
                             )
                         }
                     }
@@ -243,9 +243,9 @@ fun InGameScreen(
                         Box(
                             modifier = Modifier
                                 .height(36.dp)
-                                .clip(RoundedCornerShape(9.dp))
+                                .clip(AppShapes.Control)
                                 .background(HextechColors.SurfaceElevated)
-                                .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.55f), RoundedCornerShape(9.dp))
+                                .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.55f), AppShapes.Control)
                                 .clickable { openOpggLivePage(context, lookupId) }
                                 .padding(horizontal = 7.dp),
                             contentAlignment = Alignment.Center
@@ -289,12 +289,12 @@ fun InGameScreen(
                     Box(
                         modifier = Modifier
                             .size(36.dp)
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(AppShapes.Control)
                             .background(micBg)
                             .border(
                                 width = if (uiState.isVoiceListening) 1.5.dp else 1.dp,
                                 color = micBorder,
-                                shape = RoundedCornerShape(9.dp)
+                                shape = AppShapes.Control
                             )
                             .clickable { onToggleVoice() },
                         contentAlignment = Alignment.Center
@@ -310,9 +310,9 @@ fun InGameScreen(
                     Box(
                         modifier = Modifier
                             .size(36.dp)
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(AppShapes.Control)
                             .background(HextechColors.SurfaceElevated)
-                            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(9.dp))
+                            .border(1.dp, HextechColors.BorderSubtle, AppShapes.Control)
                             .clickable { onCycleAlertMode() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -347,9 +347,9 @@ fun InGameScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(40.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .clip(AppShapes.Card)
                         .background(if (!tracker.isFirstClearDone) panelBgColor else HextechColors.SurfaceCard)
-                        .border(1.dp, if (!tracker.isFirstClearDone) panelBorderColor else HextechColors.BorderSubtle, RoundedCornerShape(11.dp))
+                        .border(1.dp, if (!tracker.isFirstClearDone) panelBorderColor else HextechColors.BorderSubtle, AppShapes.Card)
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -382,9 +382,9 @@ fun InGameScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xE60B1726))
-                                .border(1.dp, pillColor, RoundedCornerShape(14.dp))
+                                .clip(AppShapes.Card)
+                                .background(HextechColors.SurfaceDark.copy(alpha = 0.92f))
+                                .border(1.dp, pillColor, AppShapes.Card)
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Text(
@@ -399,9 +399,9 @@ fun InGameScreen(
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(AppShapes.Chip)
                             .background(HextechColors.SurfaceElevated)
-                            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
+                            .border(1.dp, HextechColors.BorderSubtle, AppShapes.Chip)
                             .clickable { manualJungleCollapsed = false }
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
@@ -422,12 +422,12 @@ fun InGameScreen(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(AppShapes.Card)
                     .background(panelBgColor)
                     .border(
                         width = if (tracker.alertLevel == GankAlertLevel.DANGER) 2.dp else 1.dp,
                         color = panelBorderColor,
-                        shape = RoundedCornerShape(16.dp)
+                        shape = AppShapes.Card
                     )
                     .padding(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -487,9 +487,9 @@ fun InGameScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(AppShapes.Chip)
                                 .background(HextechColors.SurfaceElevated)
-                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
+                                .border(1.dp, HextechColors.BorderSubtle, AppShapes.Chip)
                                 .clickable { manualJungleCollapsed = true }
                                 .padding(horizontal = 9.dp, vertical = 5.dp)
                         ) {
@@ -506,7 +506,7 @@ fun InGameScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(AppShapes.Control)
                             .background(Color(0x55000000))
                             .padding(horizontal = 9.dp, vertical = 7.dp)
                     ) {
@@ -563,12 +563,12 @@ fun InGameScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(AppShapes.Chip)
                                     .background(if (selected) HextechColors.HextechGold.copy(alpha = 0.24f) else Color(0x44000000))
                                     .border(
                                         width = 1.dp,
                                         color = if (selected) HextechColors.HextechGold else HextechColors.BorderSubtle,
-                                        shape = RoundedCornerShape(8.dp)
+                                        shape = AppShapes.Chip
                                     )
                                     .clickable { onSelectStartSide(side) }
                                     .padding(vertical = 5.dp),
@@ -597,9 +597,9 @@ fun InGameScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xE60B1726))
-                        .border(1.dp, pillColor, RoundedCornerShape(20.dp))
+                        .clip(AppShapes.Control)
+                        .background(HextechColors.SurfaceDark.copy(alpha = 0.92f))
+                        .border(1.dp, pillColor, AppShapes.Control)
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     Text(
@@ -683,7 +683,7 @@ fun InGameScreen(
 private fun SmallClockBtn(label: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(7.dp))
+            .clip(AppShapes.Chip)
             .background(HextechColors.SurfaceDark)
             .clickable { onClick() }
             .padding(horizontal = 7.dp, vertical = 6.dp),
@@ -728,16 +728,16 @@ private fun ObjectiveTimerBar(
 
     val dragonBorderColor = when {
         dragonUrgent -> HextechColors.DangerCrimson
-        objectives.isElderPhase && objectives.isDragonOnRespawn -> Color(0xFFA855F7)
-        objectives.isDragonOnRespawn -> HextechColors.HextechGold
+        objectives.isElderPhase && objectives.isDragonOnRespawn -> HextechColors.UltViolet
+        objectives.isDragonOnRespawn -> HextechColors.FlashGold
         dragonWardSoon -> HextechColors.WarningAmber
         else -> HextechColors.BorderSubtle
     }
     val dragonBgColor = when {
-        dragonUrgent -> Color(0xFF281219)
-        objectives.isElderPhase && objectives.isDragonOnRespawn -> Color(0xFF1E132E)
-        objectives.isDragonOnRespawn -> Color(0xFF1F1912)
-        else -> HextechColors.SurfaceDark
+        dragonUrgent -> HextechColors.DangerBg
+        objectives.isElderPhase && objectives.isDragonOnRespawn -> HextechColors.UltSurface
+        objectives.isDragonOnRespawn -> HextechColors.FlashGold.copy(alpha = 0.12f)
+        else -> HextechColors.SurfaceCard
     }
 
     val baronRem = ObjectiveTracker.remainingBaronSec(objectives, nowElapsedMs)
@@ -754,14 +754,14 @@ private fun ObjectiveTimerBar(
 
     val baronBorderColor = when {
         baronUrgent -> HextechColors.DangerCrimson
-        objectives.isBaronOnRespawn -> Color(0xFF9333EA)
+        objectives.isBaronOnRespawn -> HextechColors.UltViolet
         baronWardSoon -> HextechColors.WarningAmber
         else -> HextechColors.BorderSubtle
     }
     val baronBgColor = when {
-        baronUrgent -> Color(0xFF281219)
-        objectives.isBaronOnRespawn -> Color(0xFF1B122A)
-        else -> HextechColors.SurfaceDark
+        baronUrgent -> HextechColors.DangerBg
+        objectives.isBaronOnRespawn -> HextechColors.UltSurface
+        else -> HextechColors.SurfaceCard
     }
 
     Row(
@@ -775,9 +775,9 @@ private fun ObjectiveTimerBar(
             modifier = Modifier
                 .weight(1.25f)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(AppShapes.Card)
                 .background(dragonBgColor)
-                .border(1.dp, dragonBorderColor, RoundedCornerShape(10.dp)),
+                .border(if (objectives.isDragonOnRespawn || dragonUrgent) 1.5.dp else 1.dp, dragonBorderColor, AppShapes.Card),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (dragonRem != null) {
@@ -805,14 +805,14 @@ private fun ObjectiveTimerBar(
                                 text = if (objectives.isElderPhase) "장로" else "용",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (objectives.isElderPhase) Color(0xFFD8B4FE) else HextechColors.HextechGold
+                                color = if (objectives.isElderPhase) HextechColors.UltViolet else HextechColors.FlashGold
                             )
                             Text(
                                 text = FlashCalculator.formatMinSec(dragonRem),
                                 style = TextStyle(
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = if (dragonUrgent) Color(0xFFFCA5A5) else HextechColors.TextPrimary,
+                                    color = if (dragonUrgent) HextechColors.DangerTextSoft else HextechColors.TextPrimary,
                                     fontFeatureSettings = "tnum"
                                 )
                             )
@@ -845,14 +845,14 @@ private fun ObjectiveTimerBar(
                     modifier = Modifier
                         .width(40.dp)
                         .fillMaxHeight()
-                        .background(Color(0xCC2B141A))
+                        .background(HextechColors.DangerBg)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onCancelDragon()
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("✕", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFCA5A5))
+                    Text("✕", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = HextechColors.DangerTextSoft)
                 }
             } else {
                 Row(
@@ -870,7 +870,7 @@ private fun ObjectiveTimerBar(
                             text = if (objectives.isElderPhase) "장로" else "드래곤",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (objectives.isElderPhase) Color(0xFFD8B4FE) else HextechColors.HextechGold
+                            color = if (objectives.isElderPhase) HextechColors.UltViolet else HextechColors.TextSecondary
                         )
                         val readyLabel = when {
                             dragonInitRem != null -> "-${FlashCalculator.formatMinSec(dragonInitRem)}"
@@ -888,9 +888,9 @@ private fun ObjectiveTimerBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF112936))
-                            .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                            .clip(AppShapes.Chip)
+                            .background(HextechColors.SurfaceElevated)
+                            .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.45f), AppShapes.Chip)
                             .combinedClickable(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -907,7 +907,7 @@ private fun ObjectiveTimerBar(
                             text = "우리 ${objectives.allyDragonCount}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF7DD3FC),
+                            color = HextechColors.CosmicCyan,
                             maxLines = 1
                         )
                     }
@@ -915,9 +915,9 @@ private fun ObjectiveTimerBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF2D161E))
-                            .border(1.dp, HextechColors.DangerCrimson.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                            .clip(AppShapes.Chip)
+                            .background(HextechColors.SurfaceElevated)
+                            .border(1.dp, HextechColors.DangerCrimson.copy(alpha = 0.45f), AppShapes.Chip)
                             .combinedClickable(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -934,7 +934,7 @@ private fun ObjectiveTimerBar(
                             text = "상대 ${objectives.enemyDragonCount}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFFFCA5A5),
+                            color = HextechColors.DangerTextSoft,
                             maxLines = 1
                         )
                     }
@@ -947,9 +947,9 @@ private fun ObjectiveTimerBar(
             modifier = Modifier
                 .weight(0.95f)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(AppShapes.Card)
                 .background(baronBgColor)
-                .border(1.dp, baronBorderColor, RoundedCornerShape(10.dp)),
+                .border(if (objectives.isBaronOnRespawn || baronUrgent) 1.5.dp else 1.dp, baronBorderColor, AppShapes.Card),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (baronRem != null) {
@@ -977,14 +977,14 @@ private fun ObjectiveTimerBar(
                                 text = "바론",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFC084FC)
+                                color = HextechColors.UltViolet
                             )
                             Text(
                                 text = FlashCalculator.formatMinSec(baronRem),
                                 style = TextStyle(
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = if (baronUrgent) Color(0xFFFCA5A5) else HextechColors.TextPrimary,
+                                    color = if (baronUrgent) HextechColors.DangerTextSoft else HextechColors.TextPrimary,
                                     fontFeatureSettings = "tnum"
                                 )
                             )
@@ -1013,14 +1013,14 @@ private fun ObjectiveTimerBar(
                     modifier = Modifier
                         .width(40.dp)
                         .fillMaxHeight()
-                        .background(Color(0xCC2B141A))
+                        .background(HextechColors.DangerBg)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onCancelBaron()
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("✕", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFCA5A5))
+                    Text("✕", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = HextechColors.DangerTextSoft)
                 }
             } else {
                 Row(
@@ -1039,7 +1039,7 @@ private fun ObjectiveTimerBar(
                             text = "바론",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFC084FC)
+                            color = HextechColors.TextSecondary
                         )
                         val baronReady = when {
                             baronInitRem != null -> "-${FlashCalculator.formatMinSec(baronInitRem)}"
@@ -1055,9 +1055,9 @@ private fun ObjectiveTimerBar(
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF26173B))
-                            .border(1.dp, Color(0xFF9333EA), RoundedCornerShape(8.dp))
+                            .clip(AppShapes.Chip)
+                            .background(HextechColors.SurfaceElevated)
+                            .border(1.dp, HextechColors.UltViolet.copy(alpha = 0.45f), AppShapes.Chip)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1065,7 +1065,7 @@ private fun ObjectiveTimerBar(
                             text = "처치",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFFE9D5FF)
+                            color = HextechColors.UltViolet
                         )
                     }
                 }
@@ -1134,17 +1134,15 @@ private fun EnemyFlashCard(
 
     val cardBorder = when {
         (isCountingDown && remainingSec <= 30) || (isUltCountingDown && remainingUltSec <= 15) ->
-            HextechColors.WarningAmber.copy(alpha = 0.8f)
-        isCountingDown || isUltCountingDown -> HextechColors.BorderSubtle
-        slot.role == EnemyRole.BOT || slot.role == EnemyRole.SUP -> HextechColors.HextechGold.copy(alpha = 0.35f)
+            HextechColors.WarningAmber.copy(alpha = 0.85f)
         else -> HextechColors.BorderSubtle
     }
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(13.dp))
+            .clip(AppShapes.Card)
             .background(HextechColors.SurfaceCard)
-            .border(1.dp, cardBorder, RoundedCornerShape(13.dp))
+            .border(1.dp, cardBorder, AppShapes.Card)
             .padding(horizontal = 5.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1156,32 +1154,33 @@ private fun EnemyFlashCard(
             modifier = Modifier
                 .width(44.dp)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(9.dp))
+                .clip(AppShapes.Control)
                 .clickable { onTapAvatar() }
         ) {
             Box(contentAlignment = Alignment.TopStart) {
                 ChampionAvatar(
                     champion = slot.champion,
                     size = 38.dp,
-                    borderColor = if (slot.role == EnemyRole.JG) HextechColors.HextechGold else HextechColors.BorderSubtle,
+                    borderColor = when {
+                        isCountingDown -> if (remainingSec <= 30) HextechColors.WarningAmber else HextechColors.FlashGold
+                        isUltCountingDown -> if (remainingUltSec <= 15) HextechColors.WarningAmber else HextechColors.UltViolet
+                        slot.role == EnemyRole.JG -> HextechColors.PrimaryAccent
+                        else -> HextechColors.BorderSubtle
+                    },
                     fallbackLabel = slot.role.label
                 )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Color(0xDD080D14))
-                        .border(0.75.dp, HextechColors.BorderSubtle, RoundedCornerShape(5.dp))
+                        .clip(AppShapes.Chip)
+                        .background(HextechColors.BgObsidian.copy(alpha = 0.9f))
+                        .border(0.75.dp, HextechColors.BorderSubtle, AppShapes.Chip)
                         .padding(horizontal = 3.dp, vertical = 0.5.dp)
                 ) {
                     Text(
                         text = slot.role.label,
                         fontSize = 8.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = if (slot.role == EnemyRole.BOT || slot.role == EnemyRole.SUP) {
-                            HextechColors.HextechGold
-                        } else {
-                            HextechColors.TextPrimary
-                        }
+                        color = if (slot.role == EnemyRole.JG) HextechColors.PrimaryAccent else HextechColors.TextSecondary
                     )
                 }
             }
@@ -1195,27 +1194,27 @@ private fun EnemyFlashCard(
             )
         }
 
-        // Center-Left: Spacious 2-Zone Flash Timer Tile
+        // Center-Left: Flash Timer Tile — Cooldown-Only Lighting
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(AppShapes.Control)
                 .background(
                     when {
                         !slot.hasFlashSpell -> HextechColors.SurfaceDark
-                        isCountingDown -> Color(0xFF101826)
-                        else -> HextechColors.FlashGold.copy(alpha = 0.14f)
+                        isCountingDown -> if (remainingSec <= 30) HextechColors.WarningBg else HextechColors.FlashGold.copy(alpha = 0.16f)
+                        else -> HextechColors.SurfaceElevated
                     }
                 )
                 .border(
-                    width = 1.dp,
+                    width = if (isCountingDown) 1.5.dp else 1.dp,
                     color = when {
                         !slot.hasFlashSpell -> HextechColors.BorderSubtle
-                        isCountingDown -> if (remainingSec <= 30) HextechColors.WarningAmber else HextechColors.BorderSubtle
-                        else -> HextechColors.FlashGold.copy(alpha = 0.65f)
+                        isCountingDown -> if (remainingSec <= 30) HextechColors.WarningAmber else HextechColors.FlashGold
+                        else -> HextechColors.BorderSubtle
                     },
-                    shape = RoundedCornerShape(10.dp)
+                    shape = AppShapes.Control
                 )
                 .then(
                     if (!slot.hasFlashSpell || !isCountingDown) {
@@ -1256,14 +1255,15 @@ private fun EnemyFlashCard(
                                 contentDescription = "Flash",
                                 modifier = Modifier
                                     .size(22.dp)
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .border(1.dp, HextechColors.FlashGold, RoundedCornerShape(5.dp))
+                                    .alpha(0.75f)
+                                    .clip(AppShapes.Chip)
+                                    .border(1.dp, HextechColors.BorderStrong, AppShapes.Chip)
                             )
                             Text(
                                 text = "점멸",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = HextechColors.TextSecondary
+                                color = HextechColors.TextMuted
                             )
                         }
                         Text(
@@ -1271,16 +1271,16 @@ private fun EnemyFlashCard(
                             style = TextStyle(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (totalCdSec < 300) HextechColors.CosmicCyan else HextechColors.TextSecondary,
+                                color = if (totalCdSec < 300) HextechColors.CosmicCyan else HextechColors.TextMuted,
                                 fontFeatureSettings = "tnum"
                             )
                         )
                     }
                     Text(
                         text = "ON",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = HextechColors.FlashGold
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.TextMuted
                     )
                 }
             } else {
@@ -1289,8 +1289,8 @@ private fun EnemyFlashCard(
                         .fillMaxHeight()
                         .fillMaxWidth(progressFraction)
                         .background(
-                            if (remainingSec <= 30) HextechColors.WarningAmber.copy(alpha = 0.20f)
-                            else HextechColors.DangerCrimson.copy(alpha = 0.22f)
+                            if (remainingSec <= 30) HextechColors.WarningAmber.copy(alpha = 0.24f)
+                            else HextechColors.FlashGold.copy(alpha = 0.22f)
                         )
                 )
 
@@ -1312,7 +1312,7 @@ private fun EnemyFlashCard(
                             style = TextStyle(
                                 fontSize = 19.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (remainingSec <= 30) HextechColors.WarningAmber else HextechColors.TextPrimary,
+                                color = if (remainingSec <= 30) HextechColors.WarningAmber else HextechColors.FlashGold,
                                 fontFeatureSettings = "tnum"
                             ),
                             maxLines = 1,
@@ -1344,9 +1344,9 @@ private fun EnemyFlashCard(
                             modifier = Modifier
                                 .weight(1.15f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(Color(0xB30F1724))
-                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(7.dp))
+                                .clip(AppShapes.Chip)
+                                .background(HextechColors.SurfaceDark.copy(alpha = 0.85f))
+                                .border(1.dp, HextechColors.BorderSubtle, AppShapes.Chip)
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onTapMinus10()
@@ -1364,9 +1364,9 @@ private fun EnemyFlashCard(
                             modifier = Modifier
                                 .weight(0.85f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(Color(0xCC2B141A))
-                                .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
+                                .clip(AppShapes.Chip)
+                                .background(HextechColors.DangerBg)
+                                .border(1.dp, HextechColors.DangerBorder, AppShapes.Chip)
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onTapCancel()
@@ -1377,7 +1377,7 @@ private fun EnemyFlashCard(
                                 text = "✕",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFFCA5A5)
+                                color = HextechColors.DangerTextSoft
                             )
                         }
                     }
@@ -1385,28 +1385,27 @@ private fun EnemyFlashCard(
             }
         }
 
-        // Center-Right: Spacious 2-Zone Ultimate (R) Timer Tile (Direct-tap R1/R2/R3 badge)
+        // Center-Right: Ultimate (R) Timer Tile — Cooldown-Only Lighting
         val isFormUlt = slot.champion?.isFormOrShortUlt == true
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(AppShapes.Control)
                 .background(
                     when {
-                        isUltCountingDown -> Color(0xFF131126)
+                        isUltCountingDown -> if (remainingUltSec <= 15) HextechColors.WarningBg else HextechColors.UltViolet.copy(alpha = 0.16f)
                         isFormUlt -> HextechColors.SurfaceDark
-                        else -> HextechColors.UltViolet.copy(alpha = 0.13f)
+                        else -> HextechColors.SurfaceElevated
                     }
                 )
                 .border(
-                    width = 1.dp,
+                    width = if (isUltCountingDown) 1.5.dp else 1.dp,
                     color = when {
-                        isUltCountingDown -> if (remainingUltSec <= 15) HextechColors.WarningAmber else HextechColors.UltViolet.copy(alpha = 0.55f)
-                        isFormUlt -> HextechColors.BorderSubtle
-                        else -> HextechColors.UltViolet.copy(alpha = 0.60f)
+                        isUltCountingDown -> if (remainingUltSec <= 15) HextechColors.WarningAmber else HextechColors.UltViolet
+                        else -> HextechColors.BorderSubtle
                     },
-                    shape = RoundedCornerShape(10.dp)
+                    shape = AppShapes.Control
                 )
                 .then(
                     if (!isUltCountingDown) {
@@ -1444,20 +1443,20 @@ private fun EnemyFlashCard(
                                 text = "궁",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = HextechColors.TextSecondary
+                                color = HextechColors.TextMuted
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(AppShapes.Chip)
                                 .background(
-                                    if (slot.ultRankOverride != null) HextechColors.HextechGold.copy(alpha = 0.22f)
-                                    else HextechColors.SurfaceElevated
+                                    if (slot.ultRankOverride != null) HextechColors.CyanSurface
+                                    else HextechColors.SurfaceDark
                                 )
                                 .border(
                                     width = 1.dp,
-                                    color = if (slot.ultRankOverride != null) HextechColors.HextechGold else HextechColors.BorderSubtle,
-                                    shape = RoundedCornerShape(6.dp)
+                                    color = if (slot.ultRankOverride != null) HextechColors.CosmicCyan else HextechColors.BorderSubtle,
+                                    shape = AppShapes.Chip
                                 )
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1470,7 +1469,7 @@ private fun EnemyFlashCard(
                                 text = if (slot.ultRankOverride != null) "R$ultRank*" else "R$ultRank",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (slot.ultRankOverride != null) HextechColors.HextechGold else HextechColors.TextSecondary
+                                color = if (slot.ultRankOverride != null) HextechColors.CosmicCyan else HextechColors.TextSecondary
                             )
                         }
                     }
@@ -1482,16 +1481,16 @@ private fun EnemyFlashCard(
                     ) {
                         Text(
                             text = if (isFormUlt) "변신" else "ON",
-                            fontSize = if (isFormUlt) 12.sp else 17.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isFormUlt) HextechColors.TextMuted else HextechColors.UltViolet
+                            fontSize = if (isFormUlt) 12.sp else 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HextechColors.TextMuted
                         )
                         Text(
                             text = FlashCalculator.formatMinSec(totalUltCdSec),
                             style = TextStyle(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = HextechColors.TextSecondary,
+                                color = HextechColors.TextMuted,
                                 fontFeatureSettings = "tnum"
                             )
                         )
@@ -1503,7 +1502,7 @@ private fun EnemyFlashCard(
                         .fillMaxHeight()
                         .fillMaxWidth(ultProgressFraction)
                         .background(
-                            if (remainingUltSec <= 15) HextechColors.WarningAmber.copy(alpha = 0.22f)
+                            if (remainingUltSec <= 15) HextechColors.WarningAmber.copy(alpha = 0.24f)
                             else HextechColors.UltVioletDeep.copy(alpha = 0.34f)
                         )
                 )
@@ -1558,9 +1557,9 @@ private fun EnemyFlashCard(
                             modifier = Modifier
                                 .weight(1.15f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(Color(0xB30F1724))
-                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(7.dp))
+                                .clip(AppShapes.Chip)
+                                .background(HextechColors.SurfaceDark.copy(alpha = 0.85f))
+                                .border(1.dp, HextechColors.BorderSubtle, AppShapes.Chip)
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onTapUltMinus10()
@@ -1578,9 +1577,9 @@ private fun EnemyFlashCard(
                             modifier = Modifier
                                 .weight(0.85f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(Color(0xCC2B141A))
-                                .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
+                                .clip(AppShapes.Chip)
+                                .background(HextechColors.DangerBg)
+                                .border(1.dp, HextechColors.DangerBorder, AppShapes.Chip)
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onTapUltCancel()
@@ -1591,7 +1590,7 @@ private fun EnemyFlashCard(
                                 text = "✕",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFFCA5A5)
+                                color = HextechColors.DangerTextSoft
                             )
                         }
                     }
@@ -1610,7 +1609,7 @@ private fun EnemyFlashCard(
                 drawableRes = R.drawable.ic_rune_cosmic,
                 active = slot.hasCosmicInsight,
                 activeRing = HextechColors.CosmicCyan,
-                activeBg = Color(0xFF102837),
+                activeBg = HextechColors.CyanSurface,
                 badge = when {
                     slot.cosmicSource == CosmicSource.RIOT_CONFIRMED && slot.hasCosmicInsight -> "✓"
                     slot.cosmicSource == CosmicSource.INSPIRATION_CANDIDATE && !slot.hasCosmicInsight -> "?"
@@ -1630,7 +1629,7 @@ private fun EnemyFlashCard(
                 drawableRes = R.drawable.ic_item_lucidity,
                 active = slot.hasLucidityBoots,
                 activeRing = HextechColors.LucidityBlue,
-                activeBg = Color(0xFF12233D),
+                activeBg = HextechColors.LucidityBlue.copy(alpha = 0.16f),
                 badge = if (slot.hasUltimateHunter) "궁" else null,
                 badgeColor = HextechColors.UltViolet,
                 label = "쿨신",
@@ -1651,13 +1650,13 @@ private fun UltSpellIcon(
     ultIconUrl: String?,
     isFormUlt: Boolean
 ) {
-    val borderColor = if (isFormUlt) HextechColors.BorderSubtle else HextechColors.UltViolet
+    val borderColor = if (isFormUlt) HextechColors.BorderStrong else HextechColors.BorderStrong
     Box(
         modifier = Modifier
             .size(22.dp)
-            .clip(RoundedCornerShape(5.dp))
-            .background(HextechColors.UltVioletDeep.copy(alpha = if (isFormUlt) 0.18f else 0.35f))
-            .border(1.dp, borderColor, RoundedCornerShape(5.dp)),
+            .clip(AppShapes.Chip)
+            .background(HextechColors.SurfaceDark)
+            .border(1.dp, borderColor, AppShapes.Chip),
         contentAlignment = Alignment.Center
     ) {
         if (!ultIconUrl.isNullOrBlank()) {
@@ -1711,12 +1710,12 @@ private fun HastePillToggle(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(AppShapes.Chip)
             .background(if (active) activeBg else HextechColors.SurfaceDark)
             .border(
                 width = if (active) 1.5.dp else 1.dp,
                 color = if (active) activeRing else HextechColors.BorderSubtle,
-                shape = RoundedCornerShape(8.dp)
+                shape = AppShapes.Chip
             )
             .clickable { onClick() },
         contentAlignment = Alignment.Center
@@ -1731,7 +1730,7 @@ private fun HastePillToggle(
                 contentDescription = label,
                 modifier = Modifier
                     .size(15.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(AppShapes.Chip)
                     .alpha(if (active) 1f else 0.38f)
             )
             Text(

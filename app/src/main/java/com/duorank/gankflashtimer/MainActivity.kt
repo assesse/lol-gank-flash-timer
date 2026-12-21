@@ -50,6 +50,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.duorank.gankflashtimer.domain.AppUpdateVersion
 import com.duorank.gankflashtimer.domain.ObjectiveTeam
+import com.duorank.gankflashtimer.ui.AppShapes
 import com.duorank.gankflashtimer.ui.GeminiAudioRecorder
 import com.duorank.gankflashtimer.ui.HextechColors
 import com.duorank.gankflashtimer.ui.HextechTheme
@@ -432,6 +433,7 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         containerColor = HextechColors.SurfaceDark,
+                        shape = AppShapes.Card,
                         title = {
                             Text(
                                 text = "새 버전 ${updateRelease.tagName} 출시",
@@ -499,9 +501,10 @@ class MainActivity : ComponentActivity() {
                             Button(
                                 onClick = viewModel::startUpdateDownloadAndInstall,
                                 enabled = !uiState.isDownloadingUpdate,
+                                shape = AppShapes.Control,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = HextechColors.HextechGold,
-                                    contentColor = androidx.compose.ui.graphics.Color(0xFF0A0E14)
+                                    containerColor = HextechColors.PrimaryAccent,
+                                    contentColor = HextechColors.OnAccent
                                 )
                             ) {
                                 Text(

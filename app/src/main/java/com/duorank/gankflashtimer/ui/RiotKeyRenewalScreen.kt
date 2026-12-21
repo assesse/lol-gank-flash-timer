@@ -200,13 +200,13 @@ private const val MOBILE_CLEANUP_JS = """
     style.id = styleId;
     style.textContent = [
       '.site-navbar, .alert-top, .alert-system, footer, .site-footer, .hero--home { display: none !important; }',
-      'html, body { background: #070B12 !important; color: #F1F5F9 !important; margin: 0 !important; padding: 0 !important; overflow-x: hidden !important; }',
-      '.page { background: #070B12 !important; margin: 0 !important; padding: 0 !important; min-height: auto !important; }',
-      '.page-content { background: #070B12 !important; padding: 10px !important; margin: 0 !important; max-width: 100% !important; box-sizing: border-box !important; }',
-      '.panel, .card, .well, .page-content form { background: #121C2C !important; color: #F1F5F9 !important; border: 1px solid #23324A !important; border-radius: 12px !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; padding: 12px !important; margin: 8px 0 !important; box-shadow: none !important; }',
-      '.page-content h1, .page-content h2, .page-content h3, .page-content h4, .page-content p, .page-content label, .page-content span { color: #F1F5F9 !important; word-break: break-word !important; }',
-      '.page-content input[type="text"], .page-content input[type="password"], .page-content input#apikey { width: 100% !important; min-height: 44px !important; background: #162133 !important; color: #F1F5F9 !important; border: 1px solid #334155 !important; border-radius: 8px !important; padding: 8px 10px !important; font-size: 13px !important; box-sizing: border-box !important; }',
-      '.page-content button, .page-content input[type="submit"], .page-content .btn { min-height: 44px !important; border-radius: 10px !important; font-weight: 700 !important; margin-top: 6px !important; }',
+      'html, body { background: #040507 !important; color: #F8FAFC !important; margin: 0 !important; padding: 0 !important; overflow-x: hidden !important; }',
+      '.page { background: #040507 !important; margin: 0 !important; padding: 0 !important; min-height: auto !important; }',
+      '.page-content { background: #040507 !important; padding: 10px !important; margin: 0 !important; max-width: 100% !important; box-sizing: border-box !important; }',
+      '.panel, .card, .well, .page-content form { background: #0F131A !important; color: #F8FAFC !important; border: 1px solid #1E2633 !important; border-radius: 10px !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; padding: 12px !important; margin: 8px 0 !important; box-shadow: none !important; }',
+      '.page-content h1, .page-content h2, .page-content h3, .page-content h4, .page-content p, .page-content label, .page-content span { color: #F8FAFC !important; word-break: break-word !important; }',
+      '.page-content input[type="text"], .page-content input[type="password"], .page-content input#apikey { width: 100% !important; min-height: 44px !important; background: #161C26 !important; color: #F8FAFC !important; border: 1px solid #2E3A4D !important; border-radius: 7px !important; padding: 8px 10px !important; font-size: 13px !important; box-sizing: border-box !important; }',
+      '.page-content button, .page-content input[type="submit"], .page-content .btn { min-height: 44px !important; border-radius: 7px !important; font-weight: 700 !important; margin-top: 6px !important; }',
       '.g-recaptcha, [data-sitekey] { max-width: 100% !important; overflow-x: auto !important; margin: 12px 0 !important; }'
     ].join('\n');
     (document.head || document.documentElement).appendChild(style);
@@ -512,9 +512,9 @@ fun RiotKeyRenewalScreen(
                 Box(
                     modifier = Modifier
                         .size(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(AppShapes.Control)
                         .background(HextechColors.SurfaceElevated)
-                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
+                        .border(1.dp, HextechColors.BorderSubtle, AppShapes.Control)
                         .clickable { onDismiss() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -538,9 +538,9 @@ fun RiotKeyRenewalScreen(
                 Box(
                     modifier = Modifier
                         .height(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(AppShapes.Control)
                         .background(HextechColors.HextechGold.copy(alpha = 0.16f))
-                        .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                        .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.65f), AppShapes.Control)
                         .clickable {
                             hintText = "Riot 로그인 화면으로 이동합니다..."
                             hintIsHighlight = false
@@ -559,9 +559,9 @@ fun RiotKeyRenewalScreen(
                 Box(
                     modifier = Modifier
                         .height(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(AppShapes.Control)
                         .background(HextechColors.SurfaceElevated)
-                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
+                        .border(1.dp, HextechColors.BorderSubtle, AppShapes.Control)
                         .clickable { openInChromeCustomTab() }
                         .padding(horizontal = 7.dp),
                     contentAlignment = Alignment.Center
@@ -576,7 +576,7 @@ fun RiotKeyRenewalScreen(
                 Box(
                     modifier = Modifier
                         .height(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(AppShapes.Control)
                         .background(
                             if (mobileCleanMode) HextechColors.CosmicCyan.copy(alpha = 0.2f)
                             else HextechColors.SurfaceElevated
@@ -584,7 +584,7 @@ fun RiotKeyRenewalScreen(
                         .border(
                             1.dp,
                             if (mobileCleanMode) HextechColors.CosmicCyan else HextechColors.BorderSubtle,
-                            RoundedCornerShape(8.dp)
+                            AppShapes.Control
                         )
                         .clickable {
                             val next = !mobileCleanMode
@@ -610,9 +610,9 @@ fun RiotKeyRenewalScreen(
                 Box(
                     modifier = Modifier
                         .size(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(AppShapes.Control)
                         .background(HextechColors.SurfaceElevated)
-                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
+                        .border(1.dp, HextechColors.BorderSubtle, AppShapes.Control)
                         .clickable {
                             val wv = webViewRef
                             if (wv != null && wv.canGoBack()) wv.goBack()
@@ -624,9 +624,9 @@ fun RiotKeyRenewalScreen(
                 Box(
                     modifier = Modifier
                         .size(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(AppShapes.Control)
                         .background(HextechColors.SurfaceElevated)
-                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(8.dp))
+                        .border(1.dp, HextechColors.BorderSubtle, AppShapes.Control)
                         .clickable { webViewRef?.reload() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -822,10 +822,10 @@ fun RiotKeyRenewalScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = AppShapes.Control,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = HextechColors.HextechGold,
-                        contentColor = Color(0xFF0A0E14)
+                        containerColor = HextechColors.PrimaryAccent,
+                        contentColor = HextechColors.OnAccent
                     )
                 ) {
                     Text(
@@ -848,7 +848,7 @@ fun RiotKeyRenewalScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(42.dp),
-                shape = RoundedCornerShape(10.dp)
+                shape = AppShapes.Control
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
