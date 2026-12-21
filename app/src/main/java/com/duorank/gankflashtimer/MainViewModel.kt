@@ -1784,9 +1784,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         riotPlatform: String
     ) {
         val prevSettings = _uiState.value.settings
+        val geminiKeyChanged = geminiApiKey.trim() != prevSettings.geminiApiKey.trim()
+        val geminiModelChanged = geminiModel.trim() != prevSettings.geminiModel.trim()
         val riotKeyChanged = riotApiKey.trim() != prevSettings.riotApiKey.trim()
         val riotIdChanged = myRiotId.trim() != prevSettings.myRiotId.trim()
         val platformChanged = riotPlatform.trim().lowercase() != prevSettings.riotPlatform.trim().lowercase()
+
+        if (!geminiKeyChanged && !geminiModelChanged && !riotKeyChanged && !riotIdChanged && !platformChanged) {
+            return
+        }
+
         settingsStore.saveApiSettings(geminiApiKey, geminiModel, riotApiKey, myRiotId, riotPlatform)
         val reloaded = settingsStore.load()
         if (riotKeyChanged) {
@@ -1802,18 +1809,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 settings = reloaded,
-                forceLocalVoiceFallback = false,
-                geminiTestStatus = null,
+                forceLocalVoiceFallback = if (geminiKeyChanged || geminiModelChanged) false else it.forceLocalVoiceFallback,
+                geminiTestStatus = if (geminiKeyChanged || geminiModelChanged) null else it.geminiTestStatus,
                 riotTestStatus = if (riotKeyChanged) null else it.riotTestStatus,
                 isWaitingRiotActivation = if (riotKeyChanged) false else it.isWaitingRiotActivation,
                 riotActivationElapsedSec = if (riotKeyChanged) 0 else it.riotActivationElapsedSec,
                 isRiotKeyExpiredError = if (riotKeyChanged) false else it.isRiotKeyExpiredError
             )
         }
-        if (reloaded.geminiApiKey.isNotBlank()) {
+        if (geminiKeyChanged && reloaded.geminiApiKey.length >= 20) {
             probeGeminiOnStartup(reloaded.geminiApiKey, reloaded.geminiModel)
         }
-        restartAutoSyncLoop()
+        if (riotKeyChanged || riotIdChanged || platformChanged) {
+            restartAutoSyncLoop()
+        }
     }
 
     fun applyRenewedRiotApiKey(rawKey: String) {

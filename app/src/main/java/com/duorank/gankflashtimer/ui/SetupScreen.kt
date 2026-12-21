@@ -2,6 +2,10 @@ package com.duorank.gankflashtimer.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +36,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -63,6 +68,7 @@ import com.duorank.gankflashtimer.domain.LolPsRankedTier
 import com.duorank.gankflashtimer.domain.RankedChampionItem
 import com.duorank.gankflashtimer.domain.TeamSide
 import com.duorank.gankflashtimer.domain.TierGroupKey
+import kotlinx.coroutines.delay
 
 @Composable
 fun SetupScreen(
@@ -85,19 +91,53 @@ fun SetupScreen(
 ) {
     var showRiotIdPrompt by remember { mutableStateOf(false) }
     var showLolPsConfigDialog by remember { mutableStateOf(false) }
+    var showAutoDetectPopup by remember { mutableStateOf(false) }
+    var autoDetectPopupNonce by remember { mutableIntStateOf(0) }
     var promptRiotId by remember(uiState.settings.myRiotId) { mutableStateOf(uiState.settings.myRiotId) }
     val expandedOverrides = remember(uiState.championFilter) { mutableStateMapOf<TierGroupKey, Boolean>() }
+
+    LaunchedEffect(autoDetectPopupNonce) {
+        if (autoDetectPopupNonce > 0) {
+            delay(4000L)
+            showAutoDetectPopup = false
+        }
+    }
 
     val selectedJungler = uiState.enemyJungler
     val hasScannedLineup = uiState.enemies.any { it.champion != null && it.role != EnemyRole.JG }
 
-    Column(
+    val autoOn = uiState.settings.autoDetectMatch
+    val autoStateColor = when {
+        uiState.isAutoWatchActive -> HextechColors.SafeEmerald
+        !autoOn -> HextechColors.TextMuted
+        uiState.isWaitingRiotActivation -> HextechColors.CosmicCyan
+        else -> HextechColors.WarningAmber
+    }
+    val autoStateBg = when {
+        uiState.isAutoWatchActive -> HextechColors.SafeBg
+        !autoOn -> HextechColors.SurfaceElevated
+        uiState.isWaitingRiotActivation -> HextechColors.CyanSurface
+        else -> HextechColors.WarningBg
+    }
+    val autoStatusText = when {
+        uiState.isAutoWatchActive -> "자동 감지 ON · 15초 간격 감시 중 (${uiState.settings.myRiotId})"
+        !autoOn -> "자동 감지 OFF · 수동 모드"
+        uiState.isWaitingRiotActivation -> "자동 감지 ON · Riot 키 반영 대기 중"
+        uiState.isRiotKeyExpiredError -> "자동 감지 정지 · Riot API 키 만료"
+        else -> "자동 감지 ON · 설정에서 Riot ID·키 입력 필요"
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(HextechColors.BgObsidian)
             .safeDrawingPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
         // 1. Minimalist Top Header: Title + Our Team Side Toggle + Settings
         Row(
             modifier = Modifier
@@ -227,32 +267,32 @@ fun SetupScreen(
             Spacer(modifier = Modifier.height(8.dp))
         }
 
-        // 2. Loading Screen Capture & Riot Live Sync Strip
+        // 2. Compact Action Bar: Capture | Gallery | Auto-Detect Radar | Live Sync
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
-                    .clip(AppShapes.Card)
+                    .height(40.dp)
+                    .clip(AppShapes.Control)
                     .background(HextechColors.SurfaceElevated)
-                    .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.55f), AppShapes.Card)
+                    .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.55f), AppShapes.Control)
                     .clickable(enabled = !uiState.isScanning) { onCaptureLoadingScreen() },
                 contentAlignment = Alignment.Center
             ) {
                 if (uiState.isScanning) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(14.dp),
                             strokeWidth = 2.dp,
                             color = HextechColors.CosmicCyan
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = uiState.scanStatusBanner ?: "인식 중...",
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = HextechColors.CosmicCyan,
                             maxLines = 1,
@@ -262,17 +302,17 @@ fun SetupScreen(
                 } else {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_hex_camera),
                             contentDescription = null,
                             tint = HextechColors.CosmicCyan,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "로딩화면 촬영",
-                            fontSize = 14.sp,
+                            text = "로딩 촬영",
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = HextechColors.TextPrimary
                         )
@@ -282,10 +322,10 @@ fun SetupScreen(
 
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(AppShapes.Card)
+                    .size(40.dp)
+                    .clip(AppShapes.Control)
                     .background(HextechColors.SurfaceElevated)
-                    .border(1.dp, HextechColors.BorderSubtle, AppShapes.Card)
+                    .border(1.dp, HextechColors.BorderSubtle, AppShapes.Control)
                     .clickable(enabled = !uiState.isScanning) { onPickGalleryPhoto() },
                 contentAlignment = Alignment.Center
             ) {
@@ -293,16 +333,50 @@ fun SetupScreen(
                     painter = painterResource(R.drawable.ic_hex_gallery),
                     contentDescription = "이미지 첨부",
                     tint = HextechColors.TextPrimary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
 
             Box(
                 modifier = Modifier
-                    .height(48.dp)
-                    .clip(AppShapes.Card)
+                    .size(40.dp)
+                    .clip(AppShapes.Control)
+                    .background(autoStateBg)
+                    .border(
+                        width = 1.dp,
+                        color = if (autoOn) autoStateColor.copy(alpha = 0.65f) else HextechColors.BorderSubtle,
+                        shape = AppShapes.Control
+                    )
+                    .clickable {
+                        showAutoDetectPopup = true
+                        autoDetectPopupNonce++
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_hex_radar),
+                    contentDescription = "자동 감지 상태",
+                    tint = autoStateColor,
+                    modifier = Modifier.size(18.dp)
+                )
+                if (autoOn) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 5.dp, end = 5.dp)
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(autoStateColor)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .height(40.dp)
+                    .clip(AppShapes.Control)
                     .background(HextechColors.SurfaceElevated)
-                    .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.5f), AppShapes.Card)
+                    .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.5f), AppShapes.Control)
                     .clickable(enabled = !uiState.isScanning) {
                         if (uiState.settings.myRiotId.isBlank()) {
                             showRiotIdPrompt = true
@@ -310,94 +384,26 @@ fun SetupScreen(
                             onSyncLiveFromRiot(null)
                         }
                     }
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_hex_live),
                         contentDescription = null,
                         tint = HextechColors.HextechGold,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = "실시간",
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = HextechColors.HextechGold
                     )
                 }
-            }
-        }
-
-        // Slim 1-line Riot auto-detect status strip
-        Spacer(modifier = Modifier.height(6.dp))
-        val autoOn = uiState.settings.autoDetectMatch
-        val dotColor = when {
-            uiState.isAutoWatchActive -> HextechColors.SafeEmerald
-            !autoOn -> HextechColors.TextMuted
-            uiState.isRiotKeyExpiredError || uiState.settings.riotApiKey.isBlank() || uiState.settings.myRiotId.isBlank() -> HextechColors.WarningAmber
-            else -> HextechColors.TextMuted
-        }
-        val autoStatusText = when {
-            uiState.isAutoWatchActive -> "자동 감지 중 · 15초 간격 (${uiState.settings.myRiotId})"
-            !autoOn -> "게임 자동 시작·종료 감지 꺼짐"
-            uiState.isWaitingRiotActivation -> "Riot 키 반영 후 자동 감지 시작"
-            uiState.isRiotKeyExpiredError -> "자동 감지 정지 · Riot 키 만료"
-            else -> "자동 감지 대기 · 설정에서 Riot ID·키 입력"
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(AppShapes.Control)
-                .background(HextechColors.SurfaceCard)
-                .border(1.dp, HextechColors.BorderSubtle, AppShapes.Control)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
-                Text(
-                    text = autoStatusText,
-                    fontSize = 11.sp,
-                    color = if (uiState.isAutoWatchActive) HextechColors.TextPrimary else HextechColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .clip(AppShapes.Chip)
-                    .background(if (autoOn) HextechColors.SafeBg else HextechColors.SurfaceElevated)
-                    .border(
-                        width = 1.dp,
-                        color = if (autoOn) HextechColors.SafeEmerald else HextechColors.BorderSubtle,
-                        shape = AppShapes.Chip
-                    )
-                    .clickable { onToggleAutoDetectMatch(!autoOn) }
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (autoOn) "자동 ON" else "자동 OFF",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (autoOn) HextechColors.SafeEmerald else HextechColors.TextMuted
-                )
             }
         }
 
@@ -789,6 +795,105 @@ fun SetupScreen(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
+            }
+        }
+        }
+
+        // Bottom floating popup showing Riot auto-detect ON/OFF state on radar icon tap
+        AnimatedVisibility(
+            visible = showAutoDetectPopup,
+            enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
+            exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 14.dp, vertical = 78.dp)
+        ) {
+            val popupBorderColor = when {
+                uiState.isAutoWatchActive -> HextechColors.SafeEmerald.copy(alpha = 0.75f)
+                !autoOn -> HextechColors.BorderStrong
+                uiState.isWaitingRiotActivation -> HextechColors.CosmicCyan.copy(alpha = 0.75f)
+                else -> HextechColors.WarningAmber.copy(alpha = 0.75f)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(AppShapes.Card)
+                    .background(HextechColors.SurfaceElevated)
+                    .border(1.dp, popupBorderColor, AppShapes.Card)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(autoStateColor)
+                    )
+                    Text(
+                        text = autoStatusText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = HextechColors.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (autoOn && uiState.isRiotKeyExpiredError) {
+                        Box(
+                            modifier = Modifier
+                                .clip(AppShapes.Chip)
+                                .background(HextechColors.HextechGold.copy(alpha = 0.18f))
+                                .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.7f), AppShapes.Chip)
+                                .clickable {
+                                    showAutoDetectPopup = false
+                                    onOpenRiotKeyRenewal()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "키 갱신",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = HextechColors.HextechGold
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(AppShapes.Chip)
+                            .background(if (autoOn) HextechColors.DangerBg else HextechColors.SafeBg)
+                            .border(
+                                width = 1.dp,
+                                color = if (autoOn) HextechColors.DangerBorder else HextechColors.SafeEmerald,
+                                shape = AppShapes.Chip
+                            )
+                            .clickable {
+                                onToggleAutoDetectMatch(!autoOn)
+                                autoDetectPopupNonce++
+                            }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (autoOn) "끄기" else "켜기",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (autoOn) HextechColors.DangerTextSoft else HextechColors.SafeEmerald
+                        )
+                    }
+                }
             }
         }
     }

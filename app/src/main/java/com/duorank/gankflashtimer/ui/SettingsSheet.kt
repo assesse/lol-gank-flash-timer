@@ -34,9 +34,12 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +64,7 @@ import com.duorank.gankflashtimer.domain.LolPsRankedTier
 import com.duorank.gankflashtimer.domain.RiotKeyExtractor
 import com.duorank.gankflashtimer.domain.VoiceSensitivity
 import com.duorank.gankflashtimer.domain.VoiceTone
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -111,8 +115,36 @@ fun SettingsSheet(
     var geminiKey by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
     var geminiModel by remember(settings.geminiModel) { mutableStateOf(settings.geminiModel) }
     var riotKey by remember(settings.riotApiKey) { mutableStateOf(settings.riotApiKey) }
-    var myRiotId by remember(settings.myRiotId) { mutableStateOf(settings.myRiotId) }
     var showGeminiKey by remember { mutableStateOf(false) }
+
+    val latestGeminiKey by rememberUpdatedState(geminiKey)
+    val latestGeminiModel by rememberUpdatedState(geminiModel)
+    val latestRiotKey by rememberUpdatedState(riotKey)
+    val latestSettings by rememberUpdatedState(settings)
+    val latestOnSave by rememberUpdatedState(onSave)
+
+    val flushApiFields: () -> Unit = {
+        val gKey = latestGeminiKey
+        val gModel = latestGeminiModel
+        val rKey = latestRiotKey
+        val cur = latestSettings
+        if (gKey.trim() != cur.geminiApiKey.trim() ||
+            gModel.trim() != cur.geminiModel.trim() ||
+            rKey.trim() != cur.riotApiKey.trim()
+        ) {
+            latestOnSave(gKey, gModel, rKey, cur.myRiotId, cur.riotPlatform)
+        }
+    }
+
+    LaunchedEffect(geminiKey, geminiModel, riotKey) {
+        delay(450L)
+        flushApiFields()
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            flushApiFields()
+        }
+    }
 
     // Multi-account add form state
     var showAddAccountForm by remember(settings.riotAccounts.isEmpty()) {
@@ -131,7 +163,6 @@ fun SettingsSheet(
     var expandLolPsConfig by remember { mutableStateOf(false) }
     var expandRecordings by remember { mutableStateOf(false) }
     var expandGemini by remember { mutableStateOf(settings.geminiApiKey.isBlank()) }
-    var expandUpdate by remember { mutableStateOf(availableUpdate != null || isDownloadingUpdate) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = HextechColors.HextechGold,
@@ -143,7 +174,10 @@ fun SettingsSheet(
     )
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            flushApiFields()
+            onDismiss()
+        },
         sheetState = sheetState,
         containerColor = HextechColors.SurfaceDark,
         contentColor = HextechColors.TextPrimary,
@@ -161,21 +195,42 @@ fun SettingsSheet(
             // Sheet title row
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(horizontal = 4.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_hex_settings),
-                    contentDescription = null,
-                    tint = HextechColors.HextechGold,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = "설정",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = HextechColors.HextechGold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_hex_settings),
+                        contentDescription = null,
+                        tint = HextechColors.HextechGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "설정",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = HextechColors.HextechGold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(AppShapes.Chip)
+                        .background(HextechColors.SafeBg)
+                        .border(1.dp, HextechColors.SafeEmerald.copy(alpha = 0.5f), AppShapes.Chip)
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "자동 저장",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.SafeEmerald
+                    )
+                }
             }
 
             // 1. 소환사 계정 · Riot 연동 (가장 자주 전환/갱신하므로 최상단, 기본 펼침)
@@ -1076,62 +1131,93 @@ fun SettingsSheet(
                 }
             }
 
-            // 5. 앱 정보 · 업데이트 (새 버전 있을 때만 기본 펼침)
-            SettingsSectionCard(
-                iconRes = R.drawable.ic_hex_update,
-                iconTint = if (availableUpdate != null) HextechColors.HextechGold else HextechColors.TextSecondary,
-                title = "앱 정보 · 업데이트",
-                badgeText = availableUpdate?.tagName ?: "v${BuildConfig.VERSION_NAME}",
-                badgeColor = if (availableUpdate != null) HextechColors.HextechGold else HextechColors.TextMuted,
-                collapsible = true,
-                expanded = expandUpdate,
-                onToggleExpand = { expandUpdate = !expandUpdate }
+            // 5. 앱 업데이트 (접기/펼치기 없이 바로 탭해서 확인·설치)
+            val hasUpdate = availableUpdate != null
+            val updateCardBorder = if (hasUpdate) {
+                HextechColors.HextechGold.copy(alpha = 0.65f)
+            } else {
+                HextechColors.BorderSubtle
+            }
+            val updateActionEnabled = !isDownloadingUpdate && (hasUpdate || !isCheckingUpdate)
+            val updateActionLabel = when {
+                isDownloadingUpdate -> "다운로드 ${updateDownloadProgress}%"
+                hasUpdate -> "${availableUpdate?.tagName.orEmpty()} 설치"
+                isCheckingUpdate -> "확인 중..."
+                else -> "업데이트 확인"
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(AppShapes.Card)
+                    .background(HextechColors.SurfaceCard)
+                    .border(1.dp, updateCardBorder, AppShapes.Card)
+                    .clickable(enabled = updateActionEnabled) {
+                        if (hasUpdate) onStartAppUpdate() else onCheckAppUpdate()
+                    }
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    if (availableUpdate != null) {
-                        OutlinedButton(
-                            onClick = onStartAppUpdate,
-                            enabled = !isDownloadingUpdate,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_hex_update),
+                            contentDescription = null,
+                            tint = if (hasUpdate) HextechColors.HextechGold else HextechColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "앱 업데이트",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = HextechColors.TextPrimary
+                        )
+                        Box(
                             modifier = Modifier
-                                .weight(1.3f)
-                                .height(42.dp),
-                            shape = AppShapes.Card
+                                .clip(AppShapes.Chip)
+                                .background(HextechColors.SurfaceElevated)
+                                .border(0.8.dp, HextechColors.BorderSubtle, AppShapes.Chip)
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_hex_update),
-                                contentDescription = null,
-                                tint = HextechColors.HextechGold,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = if (isDownloadingUpdate) {
-                                    "다운로드 ${updateDownloadProgress}%"
-                                } else {
-                                    "${availableUpdate.tagName} 업데이트"
-                                },
-                                fontSize = 12.sp,
+                                text = "v${BuildConfig.VERSION_NAME}",
+                                fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = HextechColors.HextechGold
+                                color = HextechColors.TextMuted
                             )
                         }
                     }
-                    OutlinedButton(
-                        onClick = onCheckAppUpdate,
-                        enabled = !isCheckingUpdate && !isDownloadingUpdate,
+
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp),
-                        shape = AppShapes.Card
+                            .clip(AppShapes.Chip)
+                            .background(if (hasUpdate) HextechColors.HextechGold else HextechColors.CyanSurface)
+                            .then(
+                                if (hasUpdate) {
+                                    Modifier
+                                } else {
+                                    Modifier.border(
+                                        width = 1.dp,
+                                        color = HextechColors.CosmicCyan.copy(alpha = 0.6f),
+                                        shape = AppShapes.Chip
+                                    )
+                                }
+                            )
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (isCheckingUpdate) "확인 중..." else "업데이트 확인",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = HextechColors.CosmicCyan
+                            text = updateActionLabel,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (hasUpdate) HextechColors.OnAccent else HextechColors.CosmicCyan
                         )
                     }
                 }
@@ -1160,25 +1246,6 @@ fun SettingsSheet(
                         color = color
                     )
                 }
-            }
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            Button(
-                onClick = {
-                    onSave(geminiKey, geminiModel, riotKey, myRiotId, settings.riotPlatform)
-                    onDismiss()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-                shape = AppShapes.Card,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = HextechColors.HextechGold,
-                    contentColor = Color(0xFF0A0E14)
-                )
-            ) {
-                Text("저장", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
             }
         }
     }
