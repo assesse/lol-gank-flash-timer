@@ -7,18 +7,21 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.duorank.gankflashtimer.data.AppSettings
+import com.duorank.gankflashtimer.data.AppUpdateClient
 import com.duorank.gankflashtimer.data.ChampionRepository
 import com.duorank.gankflashtimer.data.GeminiAudioCommandClient
 import com.duorank.gankflashtimer.data.GeminiQuotaOrBillingException
 import com.duorank.gankflashtimer.data.GeminiTtsClient
 import com.duorank.gankflashtimer.data.GeminiVisionClient
 import com.duorank.gankflashtimer.data.LoadingScanResult
+import com.duorank.gankflashtimer.data.RiotApiAuthException
 import com.duorank.gankflashtimer.data.RiotSpectatorClient
 import com.duorank.gankflashtimer.data.ScannedPlayer
 import com.duorank.gankflashtimer.data.SettingsStore
 import com.duorank.gankflashtimer.data.VoiceRecordingEntry
 import com.duorank.gankflashtimer.data.VoiceRecordingStore
 import com.duorank.gankflashtimer.domain.AlertMode
+import com.duorank.gankflashtimer.domain.AppReleaseInfo
 import com.duorank.gankflashtimer.domain.Champion
 import com.duorank.gankflashtimer.domain.ClearMilestone
 import com.duorank.gankflashtimer.domain.CosmicSource
@@ -39,6 +42,7 @@ import com.duorank.gankflashtimer.domain.ObjectiveState
 import com.duorank.gankflashtimer.domain.ObjectiveTeam
 import com.duorank.gankflashtimer.domain.ObjectiveTracker
 import com.duorank.gankflashtimer.domain.ParsedVoiceCommand
+import com.duorank.gankflashtimer.domain.RiotKeyExtractor
 import com.duorank.gankflashtimer.domain.SightedZone
 import com.duorank.gankflashtimer.domain.TeamSide
 import com.duorank.gankflashtimer.domain.VoiceAction
@@ -48,6 +52,7 @@ import com.duorank.gankflashtimer.domain.VoiceSensitivity
 import com.duorank.gankflashtimer.domain.VoiceTone
 import com.duorank.gankflashtimer.ui.AlertController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -105,6 +110,9 @@ data class MainUiState(
     val geminiTestStatus: String? = null,
     val isTestingRiot: Boolean = false,
     val riotTestStatus: String? = null,
+    val isWaitingRiotActivation: Boolean = false,
+    val riotActivationElapsedSec: Int = 0,
+    val isRiotKeyExpiredError: Boolean = false,
 
     // Voice Command & TTS Generation State
     val isVoiceListening: Boolean = false,
@@ -115,7 +123,16 @@ data class MainUiState(
     val forceLocalVoiceFallback: Boolean = false,
     val isGeneratingVoices: Boolean = false,
     val voiceGenStatus: String? = null,
-    val voiceRecordings: List<VoiceRecordingEntry> = emptyList()
+    val voiceRecordings: List<VoiceRecordingEntry> = emptyList(),
+
+    // In-app GitHub Releases Auto-Update State
+    val isCheckingUpdate: Boolean = false,
+    val availableUpdate: AppReleaseInfo? = null,
+    val showUpdateDialog: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val updateDownloadProgress: Int = 0,
+    val updateStatusMessage: String? = null,
+    val readyToInstallApkPath: String? = null
 ) {
     val enemyJungler: Champion?
         get() = enemies.firstOrNull { it.role == EnemyRole.JG }?.champion
@@ -151,6 +168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val geminiTtsClient = GeminiTtsClient()
     private val geminiAudioClient = GeminiAudioCommandClient()
     private val riotClient = RiotSpectatorClient()
+    private val appUpdateClient = AppUpdateClient()
     private val alertController = AlertController(application)
     private val voiceRecordingStore = VoiceRecordingStore(application)
 
@@ -174,6 +192,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val lastVoiceTriggerAtMs = mutableMapOf<Pair<EnemyRole, VoiceAction>, Long>()
     private var voiceFeedbackSetAtMs: Long = 0L
     private var inFlightVoiceAnalyses: Int = 0
+    private var riotActivationJob: Job? = null
 
     fun isTtsSpeaking(): Boolean = alertController.isTtsSpeaking
 
@@ -196,6 +215,115 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (loadedSettings.geminiApiKey.isNotBlank()) {
             probeGeminiOnStartup(loadedSettings.geminiApiKey, loadedSettings.geminiModel)
         }
+        checkForAppUpdate(manual = false)
+    }
+
+    fun checkForAppUpdate(manual: Boolean = false) {
+        val st = _uiState.value
+        if (st.isCheckingUpdate || st.isDownloadingUpdate) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isCheckingUpdate = true,
+                    updateStatusMessage = if (manual) "최신 버전 확인 중..." else it.updateStatusMessage
+                )
+            }
+            val result = appUpdateClient.checkLatestRelease(BuildConfig.VERSION_NAME)
+            result.fold(
+                onSuccess = { release ->
+                    if (release != null) {
+                        _uiState.update { cur ->
+                            cur.copy(
+                                isCheckingUpdate = false,
+                                availableUpdate = release,
+                                showUpdateDialog = cur.screen == AppScreen.SETUP,
+                                updateStatusMessage = "새 버전 ${release.tagName} 업데이트 가능"
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isCheckingUpdate = false,
+                                availableUpdate = null,
+                                showUpdateDialog = false,
+                                updateStatusMessage = if (manual) "최신 버전입니다 (v${BuildConfig.VERSION_NAME})" else null
+                            )
+                        }
+                    }
+                },
+                onFailure = { e ->
+                    _uiState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            updateStatusMessage = if (manual) (e.message ?: "업데이트 확인 실패") else null
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun openUpdateDialog() {
+        if (_uiState.value.availableUpdate != null) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (!_uiState.value.isDownloadingUpdate) {
+            _uiState.update { it.copy(showUpdateDialog = false) }
+        }
+    }
+
+    fun startUpdateDownloadAndInstall() {
+        val release = _uiState.value.availableUpdate ?: return
+        if (_uiState.value.isDownloadingUpdate) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isDownloadingUpdate = true,
+                    updateDownloadProgress = 0,
+                    updateStatusMessage = "${release.tagName} 다운로드 중... 0%",
+                    readyToInstallApkPath = null
+                )
+            }
+            val result = appUpdateClient.downloadApk(
+                context = getApplication(),
+                release = release
+            ) { pct ->
+                _uiState.update {
+                    it.copy(
+                        updateDownloadProgress = pct,
+                        updateStatusMessage = "${release.tagName} 다운로드 중... $pct%"
+                    )
+                }
+            }
+            result.fold(
+                onSuccess = { apkFile ->
+                    _uiState.update {
+                        it.copy(
+                            isDownloadingUpdate = false,
+                            updateDownloadProgress = 100,
+                            showUpdateDialog = false,
+                            updateStatusMessage = "다운로드 완료 · 설치 화면을 엽니다",
+                            readyToInstallApkPath = apkFile.absolutePath
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    _uiState.update {
+                        it.copy(
+                            isDownloadingUpdate = false,
+                            updateStatusMessage = "다운로드 실패: ${e.message ?: "네트워크 오류"}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun consumeReadyToInstallApk() {
+        _uiState.update { it.copy(readyToInstallApkPath = null) }
     }
 
     private fun probeGeminiOnStartup(apiKey: String, preferredModel: String) {
@@ -1453,18 +1581,115 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         myRiotId: String,
         riotPlatform: String
     ) {
+        val prevSettings = _uiState.value.settings
+        val riotKeyChanged = riotApiKey.trim() != prevSettings.riotApiKey.trim()
         settingsStore.saveApiSettings(geminiApiKey, geminiModel, riotApiKey, myRiotId, riotPlatform)
         val reloaded = settingsStore.load()
+        if (riotKeyChanged) {
+            riotActivationJob?.cancel()
+            riotActivationJob = null
+        }
         _uiState.update {
             it.copy(
                 settings = reloaded,
                 forceLocalVoiceFallback = false,
                 geminiTestStatus = null,
-                riotTestStatus = null
+                riotTestStatus = if (riotKeyChanged) null else it.riotTestStatus,
+                isWaitingRiotActivation = if (riotKeyChanged) false else it.isWaitingRiotActivation,
+                riotActivationElapsedSec = if (riotKeyChanged) 0 else it.riotActivationElapsedSec,
+                isRiotKeyExpiredError = if (riotKeyChanged) false else it.isRiotKeyExpiredError
             )
         }
         if (reloaded.geminiApiKey.isNotBlank()) {
             probeGeminiOnStartup(reloaded.geminiApiKey, reloaded.geminiModel)
+        }
+    }
+
+    fun applyRenewedRiotApiKey(rawKey: String) {
+        val cleanKey = RiotKeyExtractor.extractFirstKey(rawKey) ?: rawKey.trim()
+        if (cleanKey.isBlank()) return
+        settingsStore.saveRiotApiKey(cleanKey)
+        val reloaded = settingsStore.load()
+        _uiState.update {
+            it.copy(
+                settings = reloaded,
+                isWaitingRiotActivation = true,
+                riotActivationElapsedSec = 0,
+                isTestingRiot = false,
+                isRiotKeyExpiredError = false,
+                riotTestStatus = "새 Riot 키 저장 완료 · 서버 반영 대기 중 (보통 1~2분 소요)...",
+                scanStatusBanner = "새 Riot 키 저장 완료 · 서버 반영 확인 중 (보통 1~2분 소요)...",
+                scanErrorBanner = null
+            )
+        }
+        startRiotKeyActivationWatch(cleanKey, reloaded.riotPlatform)
+    }
+
+    private fun startRiotKeyActivationWatch(riotKey: String, platform: String) {
+        riotActivationJob?.cancel()
+        riotActivationJob = viewModelScope.launch {
+            val startElapsedMs = SystemClock.elapsedRealtime()
+            while (isActive) {
+                val result = riotClient.verifyApiKey(riotKey, platform)
+                if (result.isSuccess) {
+                    val elapsed = ((SystemClock.elapsedRealtime() - startElapsedMs) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(1)
+                    _uiState.update {
+                        it.copy(
+                            isWaitingRiotActivation = false,
+                            riotActivationElapsedSec = elapsed,
+                            isTestingRiot = false,
+                            isRiotKeyExpiredError = false,
+                            riotTestStatus = "연결 성공 · 새 Riot 키 활성화 완료 ✓ (${elapsed}초)",
+                            scanStatusBanner = "새 Riot 키 활성화 완료 ✓ (${elapsed}초) · 이제 ⚡ 실시간 조회 가능",
+                            scanErrorBanner = null
+                        )
+                    }
+                    return@launch
+                }
+
+                val err = result.exceptionOrNull()
+                val elapsedNow = ((SystemClock.elapsedRealtime() - startElapsedMs) / 1000L)
+                    .toInt()
+                    .coerceAtLeast(0)
+                if (elapsedNow >= RIOT_ACTIVATION_MAX_WAIT_SEC) {
+                    _uiState.update {
+                        it.copy(
+                            isWaitingRiotActivation = false,
+                            riotActivationElapsedSec = elapsedNow,
+                            isRiotKeyExpiredError = true,
+                            riotTestStatus = "키는 저장되었으나 3분간 미반영 상태입니다. 잠시 후 [Riot 확인]을 다시 눌러주세요.",
+                            scanStatusBanner = null,
+                            scanErrorBanner = "Riot 키 반영이 지연되고 있습니다. 잠시 후 ⚡ 실시간 또는 ⚙ [Riot 확인]을 눌러주세요."
+                        )
+                    }
+                    return@launch
+                }
+
+                repeat(RIOT_ACTIVATION_POLL_INTERVAL_SEC) {
+                    delay(1000L)
+                    val sec = ((SystemClock.elapsedRealtime() - startElapsedMs) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(0)
+                    val statusMsg = if (err is RiotApiAuthException) {
+                        "새 Riot 키 서버 반영 대기 중... (${sec}초 경과 · 보통 1~2분 소요)"
+                    } else {
+                        "새 Riot 키 반영 재확인 대기 중... (${sec}초 경과)"
+                    }
+                    _uiState.update { cur ->
+                        if (!cur.isWaitingRiotActivation) {
+                            cur
+                        } else {
+                            cur.copy(
+                                riotActivationElapsedSec = sec,
+                                riotTestStatus = statusMsg,
+                                scanStatusBanner = if (cur.isScanning) cur.scanStatusBanner else statusMsg
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1501,13 +1726,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = riotClient.verifyApiKey(riotApiKey, platform)
             result.fold(
                 onSuccess = { msg ->
-                    _uiState.update { it.copy(isTestingRiot = false, riotTestStatus = msg) }
-                },
-                onFailure = { e ->
+                    riotActivationJob?.cancel()
+                    riotActivationJob = null
                     _uiState.update {
                         it.copy(
                             isTestingRiot = false,
-                            riotTestStatus = e.message ?: "Riot 키 확인 실패"
+                            isWaitingRiotActivation = false,
+                            isRiotKeyExpiredError = false,
+                            riotTestStatus = msg
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    val cur = _uiState.value
+                    val isSameSavedKey = riotApiKey.trim() == cur.settings.riotApiKey.trim()
+                    val isPropagating = e is RiotApiAuthException &&
+                        isSameSavedKey &&
+                        RiotKeyExtractor.isWithinPropagationWindow(cur.settings.riotKeyUpdatedAtMs)
+                    val msg = when {
+                        isPropagating -> {
+                            val code = (e as RiotApiAuthException).statusCode
+                            "발급 직후에는 서버 반영까지 1~2분 걸릴 수 있습니다. 잠시 후 다시 확인해 주세요 (HTTP $code)."
+                        }
+                        else -> e.message ?: "Riot 키 확인 실패"
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isTestingRiot = false,
+                            isRiotKeyExpiredError = e is RiotApiAuthException && !isPropagating,
+                            riotTestStatus = msg
                         )
                     }
                 }
@@ -1626,7 +1873,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val riotId = overrideRiotId?.trim()?.takeIf { it.isNotEmpty() } ?: st.settings.myRiotId.trim()
 
         if (riotKey.isEmpty()) {
-            _uiState.update { it.copy(scanErrorBanner = "⚙ 설정에서 Riot API 키를 입력해 주세요.") }
+            _uiState.update {
+                it.copy(
+                    isRiotKeyExpiredError = true,
+                    scanErrorBanner = "Riot API 키가 없습니다. 아래 [🔑 Riot 키 갱신] 버튼으로 발급해 주세요."
+                )
+            }
             return
         }
         if (riotId.isEmpty()) {
@@ -1662,22 +1914,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             res.fold(
                 onSuccess = { live ->
+                    riotActivationJob?.cancel()
+                    riotActivationJob = null
                     applyLiveMatchResult(live, preserveExistingRoleOrder = false)
                     _uiState.update {
                         it.copy(
                             isScanning = false,
+                            isWaitingRiotActivation = false,
+                            isRiotKeyExpiredError = false,
                             settings = settingsStore.load(),
                             scanStatusBanner = "Riot 실시간 연동 완료 · 우통 100% 확정 ✓"
                         )
                     }
                 },
                 onFailure = { e ->
-                    _uiState.update {
-                        it.copy(
-                            isScanning = false,
-                            scanStatusBanner = null,
-                            scanErrorBanner = e.message ?: "실시간 게임 조회 실패"
-                        )
+                    val cur = _uiState.value
+                    when {
+                        e is RiotApiAuthException && cur.isWaitingRiotActivation -> {
+                            _uiState.update {
+                                it.copy(
+                                    isScanning = false,
+                                    scanErrorBanner = null,
+                                    isRiotKeyExpiredError = false,
+                                    scanStatusBanner = "새 Riot 키가 아직 서버 반영 중입니다 (발급 후 1~2분 소요). 잠시 후 다시 눌러주세요."
+                                )
+                            }
+                        }
+                        e is RiotApiAuthException && RiotKeyExtractor.isWithinPropagationWindow(cur.settings.riotKeyUpdatedAtMs) -> {
+                            _uiState.update {
+                                it.copy(
+                                    isScanning = false,
+                                    isRiotKeyExpiredError = true,
+                                    scanStatusBanner = null,
+                                    scanErrorBanner = "방금 갱신한 Riot 키가 아직 서버 반영 중일 수 있습니다 (1~2분 소요). 잠시 후 다시 시도해 주세요."
+                                )
+                            }
+                        }
+                        e is RiotApiAuthException -> {
+                            _uiState.update {
+                                it.copy(
+                                    isScanning = false,
+                                    isRiotKeyExpiredError = true,
+                                    scanStatusBanner = null,
+                                    scanErrorBanner = "Riot API 키가 만료되었습니다 (HTTP ${e.statusCode}). 아래에서 바로 갱신할 수 있습니다."
+                                )
+                            }
+                        }
+                        else -> {
+                            _uiState.update {
+                                it.copy(
+                                    isScanning = false,
+                                    isRiotKeyExpiredError = false,
+                                    scanStatusBanner = null,
+                                    scanErrorBanner = e.message ?: "실시간 게임 조회 실패"
+                                )
+                            }
+                        }
                     }
                 }
             )
@@ -1792,10 +2084,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        riotActivationJob?.cancel()
         alertController.release()
     }
 
     companion object {
         private const val GEMINI_LIVE_BUDGET_MS = 950L
+        private const val RIOT_ACTIVATION_MAX_WAIT_SEC = 180
+        private const val RIOT_ACTIVATION_POLL_INTERVAL_SEC = 10
     }
 }

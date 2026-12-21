@@ -10,6 +10,7 @@ data class AppSettings(
     val geminiApiKey: String = "",
     val geminiModel: String = "",
     val riotApiKey: String = SettingsStore.DEFAULT_RIOT_API_KEY,
+    val riotKeyUpdatedAtMs: Long = 0L,
     val myRiotId: String = "",
     val riotPlatform: String = "kr",
     val teamSide: TeamSide = TeamSide.BLUE,
@@ -37,6 +38,7 @@ class SettingsStore(context: Context) {
             geminiApiKey = prefs.getString(KEY_GEMINI_API_KEY, "") ?: "",
             geminiModel = prefs.getString(KEY_GEMINI_MODEL, "") ?: "",
             riotApiKey = storedRiotKey,
+            riotKeyUpdatedAtMs = prefs.getLong(KEY_RIOT_KEY_UPDATED_AT, 0L),
             myRiotId = prefs.getString(KEY_MY_RIOT_ID, "") ?: "",
             riotPlatform = prefs.getString(KEY_RIOT_PLATFORM, "kr") ?: "kr",
             teamSide = runCatching { TeamSide.valueOf(sideName) }.getOrDefault(TeamSide.BLUE),
@@ -54,12 +56,31 @@ class SettingsStore(context: Context) {
         myRiotId: String,
         riotPlatform: String
     ) {
-        prefs.edit()
+        val prevRiotKey = prefs.getString(KEY_RIOT_API_KEY, "") ?: ""
+        val cleanRiotKey = riotApiKey.trim()
+        val editor = prefs.edit()
             .putString(KEY_GEMINI_API_KEY, geminiApiKey.trim())
             .putString(KEY_GEMINI_MODEL, geminiModel.trim())
-            .putString(KEY_RIOT_API_KEY, riotApiKey.trim())
+            .putString(KEY_RIOT_API_KEY, cleanRiotKey)
             .putString(KEY_MY_RIOT_ID, myRiotId.trim())
             .putString(KEY_RIOT_PLATFORM, riotPlatform.trim().lowercase().ifEmpty { "kr" })
+        if (cleanRiotKey != prevRiotKey) {
+            editor.putLong(
+                KEY_RIOT_KEY_UPDATED_AT,
+                if (cleanRiotKey.isNotEmpty()) System.currentTimeMillis() else 0L
+            )
+        }
+        editor.apply()
+    }
+
+    fun saveRiotApiKey(
+        riotApiKey: String,
+        updatedAtMs: Long = System.currentTimeMillis()
+    ) {
+        val cleanRiotKey = riotApiKey.trim()
+        prefs.edit()
+            .putString(KEY_RIOT_API_KEY, cleanRiotKey)
+            .putLong(KEY_RIOT_KEY_UPDATED_AT, if (cleanRiotKey.isNotEmpty()) updatedAtMs else 0L)
             .apply()
     }
 
@@ -89,6 +110,7 @@ class SettingsStore(context: Context) {
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"
         private const val KEY_GEMINI_MODEL = "gemini_model"
         private const val KEY_RIOT_API_KEY = "riot_api_key"
+        private const val KEY_RIOT_KEY_UPDATED_AT = "riot_key_updated_at"
         private const val KEY_MY_RIOT_ID = "my_riot_id"
         private const val KEY_RIOT_PLATFORM = "riot_platform"
         private const val KEY_TEAM_SIDE = "team_side"

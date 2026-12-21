@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.Settings
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -20,6 +21,19 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,12 +43,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.duorank.gankflashtimer.domain.AppUpdateVersion
 import com.duorank.gankflashtimer.domain.ObjectiveTeam
 import com.duorank.gankflashtimer.ui.GeminiAudioRecorder
+import com.duorank.gankflashtimer.ui.HextechColors
 import com.duorank.gankflashtimer.ui.HextechTheme
 import com.duorank.gankflashtimer.ui.InGameScreen
+import com.duorank.gankflashtimer.ui.RiotKeyRenewalScreen
 import com.duorank.gankflashtimer.ui.SettingsSheet
 import com.duorank.gankflashtimer.ui.SetupScreen
 import com.duorank.gankflashtimer.ui.VoiceCommandListener
@@ -105,7 +125,46 @@ class MainActivity : ComponentActivity() {
                 val context = LocalContext.current
                 val view = LocalView.current
                 var showSettings by remember { mutableStateOf(false) }
+                var showRiotRenewal by remember { mutableStateOf(false) }
+                var reopenSettingsAfterRenewal by remember { mutableStateOf(false) }
                 var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
+                var pendingInstallApkPath by remember { mutableStateOf<String?>(null) }
+
+                val unknownSourcesLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) {
+                    val path = pendingInstallApkPath
+                    pendingInstallApkPath = null
+                    if (path != null && packageManager.canRequestPackageInstalls()) {
+                        installApkFile(path)
+                    } else if (path != null) {
+                        Toast.makeText(
+                            context,
+                            "설치 권한 허용 후 다시 업데이트를 눌러주세요.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+
+                LaunchedEffect(uiState.readyToInstallApkPath) {
+                    val path = uiState.readyToInstallApkPath ?: return@LaunchedEffect
+                    viewModel.consumeReadyToInstallApk()
+                    if (packageManager.canRequestPackageInstalls()) {
+                        installApkFile(path)
+                    } else {
+                        pendingInstallApkPath = path
+                        Toast.makeText(
+                            context,
+                            "앱 내 업데이트 설치를 위해 '이 출처 허용'을 1회만 켜주세요.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        val settingsIntent = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        unknownSourcesLauncher.launch(settingsIntent)
+                    }
+                }
 
                 // Enforce screen stays awake whenever InGame HUD is open OR any timer/clock is active
                 LaunchedEffect(uiState.shouldKeepScreenOn) {
@@ -208,7 +267,12 @@ class MainActivity : ComponentActivity() {
                             onFilterChange = viewModel::setChampionFilter,
                             onSelectEnemyJungler = viewModel::selectEnemyJungler,
                             onStartGame = viewModel::startGame,
-                            onOpenSettings = { showSettings = true }
+                            onOpenSettings = { showSettings = true },
+                            onOpenRiotKeyRenewal = {
+                                reopenSettingsAfterRenewal = false
+                                showRiotRenewal = true
+                            },
+                            onOpenUpdateDialog = viewModel::openUpdateDialog
                         )
                     }
 
@@ -260,13 +324,21 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                if (showSettings) {
+                if (showSettings && !showRiotRenewal) {
                     SettingsSheet(
                         settings = uiState.settings,
                         isTestingGemini = uiState.isTestingGemini,
                         geminiTestStatus = uiState.geminiTestStatus,
                         isTestingRiot = uiState.isTestingRiot,
                         riotTestStatus = uiState.riotTestStatus,
+                        isWaitingRiotActivation = uiState.isWaitingRiotActivation,
+                        availableUpdate = uiState.availableUpdate,
+                        isCheckingUpdate = uiState.isCheckingUpdate,
+                        isDownloadingUpdate = uiState.isDownloadingUpdate,
+                        updateDownloadProgress = uiState.updateDownloadProgress,
+                        updateStatusMessage = uiState.updateStatusMessage,
+                        onCheckAppUpdate = { viewModel.checkForAppUpdate(manual = true) },
+                        onStartAppUpdate = viewModel::startUpdateDownloadAndInstall,
                         isGeneratingVoices = uiState.isGeneratingVoices,
                         voiceGenStatus = uiState.voiceGenStatus,
                         voiceRecordings = uiState.voiceRecordings,
@@ -275,6 +347,11 @@ class MainActivity : ComponentActivity() {
                         onGenerateGeminiVoices = viewModel::generateGeminiVoices,
                         onTestGemini = viewModel::testGeminiConnection,
                         onTestRiot = viewModel::testRiotConnection,
+                        onOpenRiotKeyRenewal = {
+                            showSettings = false
+                            reopenSettingsAfterRenewal = true
+                            showRiotRenewal = true
+                        },
                         onTestAlertSound = { tone ->
                             val audible = viewModel.testAlertSound(tone)
                             if (!audible) {
@@ -314,7 +391,153 @@ class MainActivity : ComponentActivity() {
                         onDismiss = { showSettings = false }
                     )
                 }
+
+                if (showRiotRenewal) {
+                    RiotKeyRenewalScreen(
+                        currentSavedKey = uiState.settings.riotApiKey,
+                        onKeyCaptured = { key ->
+                            viewModel.applyRenewedRiotApiKey(key)
+                            Toast.makeText(
+                                context,
+                                "새 Riot 키 저장 완료 · 서버 반영 확인 중 (1~2분 소요)",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            showRiotRenewal = false
+                            if (reopenSettingsAfterRenewal) {
+                                reopenSettingsAfterRenewal = false
+                                showSettings = true
+                            }
+                        },
+                        onDismiss = {
+                            showRiotRenewal = false
+                            if (reopenSettingsAfterRenewal) {
+                                reopenSettingsAfterRenewal = false
+                                showSettings = true
+                            }
+                        }
+                    )
+                }
+
+                val updateRelease = uiState.availableUpdate
+                if (uiState.showUpdateDialog &&
+                    updateRelease != null &&
+                    uiState.screen == AppScreen.SETUP &&
+                    !showRiotRenewal
+                ) {
+                    AlertDialog(
+                        onDismissRequest = {
+                            if (!uiState.isDownloadingUpdate) {
+                                viewModel.dismissUpdateDialog()
+                            }
+                        },
+                        containerColor = HextechColors.SurfaceDark,
+                        title = {
+                            Text(
+                                text = "새 버전 ${updateRelease.tagName} 출시",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = HextechColors.HextechGold
+                            )
+                        },
+                        text = {
+                            Column(
+                                modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = updateRelease.title,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HextechColors.TextPrimary
+                                )
+                                val sizeLabel = AppUpdateVersion.formatFileSize(updateRelease.apkSizeBytes)
+                                if (sizeLabel.isNotEmpty()) {
+                                    Text(
+                                        text = "설치 파일 크기: $sizeLabel",
+                                        fontSize = 11.sp,
+                                        color = HextechColors.TextSecondary
+                                    )
+                                }
+                                if (updateRelease.notes.isNotBlank()) {
+                                    Text(
+                                        text = updateRelease.notes.take(800),
+                                        fontSize = 12.sp,
+                                        color = HextechColors.TextSecondary,
+                                        modifier = androidx.compose.ui.Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 180.dp)
+                                            .verticalScroll(rememberScrollState())
+                                    )
+                                }
+                                if (uiState.isDownloadingUpdate) {
+                                    LinearProgressIndicator(
+                                        progress = { uiState.updateDownloadProgress / 100f },
+                                        modifier = androidx.compose.ui.Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp),
+                                        color = HextechColors.HextechGold,
+                                        trackColor = HextechColors.SurfaceElevated
+                                    )
+                                    Text(
+                                        text = "다운로드 중... ${uiState.updateDownloadProgress}%",
+                                        fontSize = 12.sp,
+                                        color = HextechColors.CosmicCyan
+                                    )
+                                } else if (uiState.updateStatusMessage != null &&
+                                    "실패" in uiState.updateStatusMessage.orEmpty()
+                                ) {
+                                    Text(
+                                        text = uiState.updateStatusMessage.orEmpty(),
+                                        fontSize = 12.sp,
+                                        color = HextechColors.DangerCrimson
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = viewModel::startUpdateDownloadAndInstall,
+                                enabled = !uiState.isDownloadingUpdate,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HextechColors.HextechGold,
+                                    contentColor = androidx.compose.ui.graphics.Color(0xFF0A0E14)
+                                )
+                            ) {
+                                Text(
+                                    text = if (uiState.isDownloadingUpdate) "다운로드 중..." else "지금 업데이트",
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = viewModel::dismissUpdateDialog,
+                                enabled = !uiState.isDownloadingUpdate
+                            ) {
+                                Text("나중에", color = HextechColors.TextSecondary)
+                            }
+                        }
+                    )
+                }
             }
+        }
+    }
+
+    private fun installApkFile(apkPath: String) {
+        runCatching {
+            val file = File(apkPath)
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
+        }.onFailure { err ->
+            Toast.makeText(
+                this,
+                "설치 화면을 열 수 없습니다: ${err.message ?: "오류"}",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 

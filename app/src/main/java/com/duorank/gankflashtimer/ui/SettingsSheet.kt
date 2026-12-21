@@ -12,13 +12,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -40,8 +43,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
+import com.duorank.gankflashtimer.BuildConfig
 import com.duorank.gankflashtimer.data.AppSettings
 import com.duorank.gankflashtimer.data.VoiceRecordingEntry
+import com.duorank.gankflashtimer.domain.AppReleaseInfo
+import com.duorank.gankflashtimer.domain.RiotKeyExtractor
 import com.duorank.gankflashtimer.domain.VoiceSensitivity
 import com.duorank.gankflashtimer.domain.VoiceTone
 import java.text.SimpleDateFormat
@@ -56,6 +62,14 @@ fun SettingsSheet(
     geminiTestStatus: String?,
     isTestingRiot: Boolean,
     riotTestStatus: String?,
+    isWaitingRiotActivation: Boolean,
+    availableUpdate: AppReleaseInfo?,
+    isCheckingUpdate: Boolean,
+    isDownloadingUpdate: Boolean,
+    updateDownloadProgress: Int,
+    updateStatusMessage: String?,
+    onCheckAppUpdate: () -> Unit,
+    onStartAppUpdate: () -> Unit,
     isGeneratingVoices: Boolean,
     voiceGenStatus: String?,
     voiceRecordings: List<VoiceRecordingEntry>,
@@ -64,6 +78,7 @@ fun SettingsSheet(
     onGenerateGeminiVoices: (String, VoiceTone) -> Unit,
     onTestGemini: (String) -> Unit,
     onTestRiot: (String, String) -> Unit,
+    onOpenRiotKeyRenewal: () -> Unit,
     onTestAlertSound: (VoiceTone) -> Unit,
     onToggleAutoSaveVoice: (Boolean) -> Unit,
     onPlayVoiceRecording: (VoiceRecordingEntry) -> Unit,
@@ -221,11 +236,55 @@ fun SettingsSheet(
                 }
             }
 
-            if (riotTestStatus != null) {
+            OutlinedButton(
+                onClick = onOpenRiotKeyRenewal,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
                 Text(
-                    text = riotTestStatus,
+                    text = "🔑 포털에서 Riot 키 갱신 (로그인 유지 · 자동 저장)",
                     fontSize = 12.sp,
-                    color = if ("성공" in riotTestStatus) HextechColors.SafeEmerald else HextechColors.DangerCrimson
+                    fontWeight = FontWeight.Bold,
+                    color = HextechColors.HextechGold
+                )
+            }
+
+            if (riotTestStatus != null) {
+                val isSuccess = "성공" in riotTestStatus || "완료" in riotTestStatus
+                val isWaiting = isWaitingRiotActivation || "대기" in riotTestStatus || "반영까지" in riotTestStatus
+                val statusColor = when {
+                    isSuccess -> HextechColors.SafeEmerald
+                    isWaiting -> HextechColors.CosmicCyan
+                    else -> HextechColors.DangerCrimson
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isWaitingRiotActivation) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = HextechColors.CosmicCyan
+                        )
+                    }
+                    Text(
+                        text = riotTestStatus,
+                        fontSize = 12.sp,
+                        color = statusColor,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+
+            RiotKeyExtractor.formatKeyAgeHint(settings.riotKeyUpdatedAtMs)?.let { ageHint ->
+                Text(
+                    text = ageHint,
+                    fontSize = 11.sp,
+                    color = if ("만료 예상" in ageHint) HextechColors.WarningAmber else HextechColors.TextMuted
                 )
             }
 
@@ -566,6 +625,90 @@ fun SettingsSheet(
                         }
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(HextechColors.BorderSubtle)
+            )
+
+            // App Auto-Update Section
+            Text(
+                text = "앱 업데이트 (현재 버전: v${BuildConfig.VERSION_NAME})",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = HextechColors.TextSecondary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (availableUpdate != null) {
+                    OutlinedButton(
+                        onClick = onStartAppUpdate,
+                        enabled = !isDownloadingUpdate,
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = if (isDownloadingUpdate) {
+                                "다운로드 중 ${updateDownloadProgress}%"
+                            } else {
+                                "⬇ ${availableUpdate.tagName} 지금 업데이트"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HextechColors.HextechGold
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onCheckAppUpdate,
+                    enabled = !isCheckingUpdate && !isDownloadingUpdate,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = if (isCheckingUpdate) "확인 중..." else "🔄 업데이트 확인",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.CosmicCyan
+                    )
+                }
+            }
+
+            if (isDownloadingUpdate) {
+                LinearProgressIndicator(
+                    progress = { updateDownloadProgress / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = HextechColors.HextechGold,
+                    trackColor = HextechColors.SurfaceElevated
+                )
+            }
+
+            if (updateStatusMessage != null) {
+                val color = when {
+                    "최신 버전" in updateStatusMessage || "완료" in updateStatusMessage -> HextechColors.SafeEmerald
+                    "실패" in updateStatusMessage -> HextechColors.DangerCrimson
+                    else -> HextechColors.CosmicCyan
+                }
+                Text(
+                    text = updateStatusMessage,
+                    fontSize = 11.sp,
+                    color = color
+                )
             }
 
             Spacer(modifier = Modifier.height(4.dp))

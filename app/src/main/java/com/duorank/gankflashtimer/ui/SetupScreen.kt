@@ -67,7 +67,9 @@ fun SetupScreen(
     onFilterChange: (ChampionFilter) -> Unit,
     onSelectEnemyJungler: (Champion) -> Unit,
     onStartGame: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenRiotKeyRenewal: () -> Unit,
+    onOpenUpdateDialog: () -> Unit
 ) {
     var showRiotIdPrompt by remember { mutableStateOf(false) }
     var promptRiotId by remember(uiState.settings.myRiotId) { mutableStateOf(uiState.settings.myRiotId) }
@@ -149,6 +151,52 @@ fun SetupScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        // Optional compact update available banner
+        val updateRelease = uiState.availableUpdate
+        if (updateRelease != null || uiState.isDownloadingUpdate) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(HextechColors.WarningBg)
+                    .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                    .clickable { onOpenUpdateDialog() }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (uiState.isDownloadingUpdate) {
+                        "⬇ 업데이트 다운로드 중... ${uiState.updateDownloadProgress}%"
+                    } else {
+                        "⬇ 새 버전 ${updateRelease?.tagName.orEmpty()} 업데이트 가능"
+                    },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = HextechColors.HextechGold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(HextechColors.HextechGold)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (uiState.isDownloadingUpdate) "보기" else "업데이트",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF0A0E14)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
         // 2. Loading Screen Capture & Riot Live Sync Strip
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -228,22 +276,90 @@ fun SetupScreen(
             }
         }
 
-        // Compact status / error line (only shown when active)
-        if (!uiState.isScanning && (uiState.scanStatusBanner != null || uiState.scanErrorBanner != null)) {
+        // Compact status / error / Riot key activation banner (only shown when active)
+        if ((!uiState.isScanning && (uiState.scanStatusBanner != null || uiState.scanErrorBanner != null)) ||
+            uiState.isWaitingRiotActivation
+        ) {
             Spacer(modifier = Modifier.height(6.dp))
+            val isWaiting = uiState.isWaitingRiotActivation && uiState.scanErrorBanner == null
             val isErr = uiState.scanErrorBanner != null
-            Text(
-                text = uiState.scanErrorBanner ?: uiState.scanStatusBanner.orEmpty(),
-                fontSize = 12.sp,
-                color = if (isErr) HextechColors.DangerCrimson else HextechColors.SafeEmerald,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isErr) HextechColors.DangerBg else HextechColors.SafeBg)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            )
+            when {
+                isWaiting -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(HextechColors.WarningBg)
+                            .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = HextechColors.CosmicCyan
+                        )
+                        Text(
+                            text = uiState.scanStatusBanner
+                                ?: "새 Riot 키 서버 반영 대기 중... (보통 1~2분 소요)",
+                            fontSize = 12.sp,
+                            color = HextechColors.CosmicCyan,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                isErr && uiState.isRiotKeyExpiredError -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(HextechColors.DangerBg)
+                            .border(1.dp, HextechColors.DangerCrimson.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = uiState.scanErrorBanner.orEmpty(),
+                            fontSize = 12.sp,
+                            color = HextechColors.DangerCrimson,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(HextechColors.HextechGold.copy(alpha = 0.18f))
+                                .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
+                                .clickable { onOpenRiotKeyRenewal() }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "🔑 Riot 키 갱신",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = HextechColors.HextechGold
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    Text(
+                        text = uiState.scanErrorBanner ?: uiState.scanStatusBanner.orEmpty(),
+                        fontSize = 12.sp,
+                        color = if (isErr) HextechColors.DangerCrimson else HextechColors.SafeEmerald,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isErr) HextechColors.DangerBg else HextechColors.SafeBg)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
         }
 
         // 3. Scanned 5-Enemy Preview Strip (shown once a scan/sync populates enemies)

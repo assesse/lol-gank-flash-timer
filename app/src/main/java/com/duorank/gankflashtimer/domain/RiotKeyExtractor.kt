@@ -1,0 +1,91 @@
+package com.duorank.gankflashtimer.domain
+
+enum class KeyCaptureDecision {
+    IGNORE,
+    SAME_AS_SAVED,
+    CANDIDATE_READY,
+    AUTO_APPLY
+}
+
+object RiotKeyExtractor {
+    const val RIOT_PROPAGATION_WINDOW_MS = 180_000L
+    private const val ONE_HOUR_MS = 3_600_000L
+    private const val ONE_MINUTE_MS = 60_000L
+    private const val ONE_DAY_MS = 86_400_000L
+
+    val RIOT_KEY_REGEX: Regex = Regex(
+        """RGAPI-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun extractFirstKey(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val match = RIOT_KEY_REGEX.find(raw) ?: return null
+        return "RGAPI-" + match.value.substring(6)
+    }
+
+    fun maskKey(key: String): String {
+        val clean = key.trim()
+        if (clean.length < 16) return clean
+        return "${clean.take(10)}…${clean.takeLast(4)}"
+    }
+
+    fun decideDomCapture(
+        detectedKey: String?,
+        savedKey: String,
+        initialPortalKey: String?
+    ): KeyCaptureDecision {
+        val cleanDetected = extractFirstKey(detectedKey) ?: return KeyCaptureDecision.IGNORE
+        if (cleanDetected.equals(savedKey.trim(), ignoreCase = true)) {
+            return KeyCaptureDecision.SAME_AS_SAVED
+        }
+        if (initialPortalKey != null && !cleanDetected.equals(initialPortalKey.trim(), ignoreCase = true)) {
+            return KeyCaptureDecision.AUTO_APPLY
+        }
+        return KeyCaptureDecision.CANDIDATE_READY
+    }
+
+    fun decideClipboardCapture(
+        clipboardKey: String?,
+        savedKey: String
+    ): KeyCaptureDecision {
+        val cleanClip = extractFirstKey(clipboardKey) ?: return KeyCaptureDecision.IGNORE
+        if (cleanClip.equals(savedKey.trim(), ignoreCase = true)) {
+            return KeyCaptureDecision.SAME_AS_SAVED
+        }
+        return KeyCaptureDecision.AUTO_APPLY
+    }
+
+    fun isWithinPropagationWindow(
+        updatedAtMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        windowMs: Long = RIOT_PROPAGATION_WINDOW_MS
+    ): Boolean {
+        return updatedAtMs > 0L && (nowMs - updatedAtMs) in 0L..windowMs
+    }
+
+    fun formatKeyAgeHint(
+        updatedAtMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): String? {
+        if (updatedAtMs <= 0L || nowMs < updatedAtMs) return null
+        val elapsedMs = nowMs - updatedAtMs
+        return when {
+            elapsedMs < RIOT_PROPAGATION_WINDOW_MS -> {
+                "마지막 갱신: 방금 전 (서버 반영에 1~2분 소요)"
+            }
+            elapsedMs < ONE_HOUR_MS -> {
+                val mins = (elapsedMs / ONE_MINUTE_MS).toInt().coerceAtLeast(1)
+                "마지막 갱신: ${mins}분 전"
+            }
+            elapsedMs < ONE_DAY_MS -> {
+                val hours = (elapsedMs / ONE_HOUR_MS).toInt().coerceAtLeast(1)
+                "마지막 갱신: ${hours}시간 전 (약 ${24 - hours}시간 남음)"
+            }
+            else -> {
+                val hours = (elapsedMs / ONE_HOUR_MS).toInt().coerceAtLeast(24)
+                "마지막 갱신: ${hours}시간 전 (만료 예상 · 갱신 필요)"
+            }
+        }
+    }
+}

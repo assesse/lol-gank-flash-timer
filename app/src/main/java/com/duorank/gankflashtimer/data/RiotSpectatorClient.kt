@@ -16,6 +16,11 @@ import okhttp3.Request
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+class RiotApiAuthException(
+    val statusCode: Int,
+    message: String
+) : IllegalStateException(message)
+
 data class LiveMatchResult(
     val ourTeamSide: TeamSide,
     val enemies: List<EnemySlot>,
@@ -73,7 +78,10 @@ class RiotSpectatorClient {
             client.newCall(req).execute().use { resp ->
                 when (resp.code) {
                     200 -> "연결 성공 ($cleanPlatform 서버 정상)"
-                    401, 403 -> throw IllegalStateException("Riot API 키가 만료되었거나 유효하지 않습니다 (HTTP ${resp.code}).")
+                    401, 403 -> throw RiotApiAuthException(
+                        resp.code,
+                        "Riot API 키가 만료되었거나 유효하지 않습니다 (HTTP ${resp.code})."
+                    )
                     429 -> throw IllegalStateException("Riot API 호출 한도 초과 (잠시 후 재시도).")
                     else -> throw IllegalStateException("Riot 서버 응답 오류 (HTTP ${resp.code}).")
                 }
@@ -112,7 +120,10 @@ class RiotSpectatorClient {
                 when (resp.code) {
                     200 -> gson.fromJson(body, RiotAccountDto::class.java)?.puuid
                         ?: throw IllegalStateException("PUUID를 찾을 수 없습니다.")
-                    401, 403 -> throw IllegalStateException("Riot API 키 만료/오류 (HTTP ${resp.code})")
+                    401, 403 -> throw RiotApiAuthException(
+                        resp.code,
+                        "Riot API 키 만료/오류 (HTTP ${resp.code})"
+                    )
                     404 -> throw IllegalStateException("소환사 '$gameName#$tagLine'을(를) 찾을 수 없습니다.")
                     429 -> throw IllegalStateException("Riot API 요청 한도 초과 (429)")
                     else -> throw IllegalStateException("계정 조회 실패 (HTTP ${resp.code})")
@@ -130,7 +141,10 @@ class RiotSpectatorClient {
                 val body = resp.body?.string().orEmpty()
                 when (resp.code) {
                     200 -> parseSpectatorJson(body, puuid, champions)
-                    401, 403 -> throw IllegalStateException("Riot API 키 만료/오류 (HTTP ${resp.code})")
+                    401, 403 -> throw RiotApiAuthException(
+                        resp.code,
+                        "Riot API 키 만료/오류 (HTTP ${resp.code})"
+                    )
                     404 -> throw IllegalStateException("현재 진행 중인 게임이 없습니다 (로딩 진입 후 재시도).")
                     429 -> throw IllegalStateException("Riot API 요청 한도 초과 (429)")
                     else -> throw IllegalStateException("실시간 게임 조회 실패 (HTTP ${resp.code})")
