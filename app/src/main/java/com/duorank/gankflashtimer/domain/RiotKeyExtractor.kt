@@ -8,7 +8,8 @@ data class RiotPortalSnapshot(
     val hasLoginLink: Boolean = false,
     val apiKey: String? = null,
     val expiryText: String? = null,
-    val hasRegenerateForm: Boolean = false
+    val hasRegenerateForm: Boolean = false,
+    val regenRequestedRecently: Boolean = false
 )
 
 enum class KeyCaptureDecision {
@@ -44,13 +45,18 @@ object RiotKeyExtractor {
     fun decideDomCapture(
         detectedKey: String?,
         savedKey: String,
-        initialPortalKey: String?
+        initialPortalKey: String?,
+        regenRequestedRecently: Boolean = false,
+        sawPortalWithoutKey: Boolean = false
     ): KeyCaptureDecision {
         val cleanDetected = extractFirstKey(detectedKey) ?: return KeyCaptureDecision.IGNORE
         if (cleanDetected.equals(savedKey.trim(), ignoreCase = true)) {
             return KeyCaptureDecision.SAME_AS_SAVED
         }
-        if (initialPortalKey != null && !cleanDetected.equals(initialPortalKey.trim(), ignoreCase = true)) {
+        if (regenRequestedRecently ||
+            sawPortalWithoutKey ||
+            (initialPortalKey != null && !cleanDetected.equals(initialPortalKey.trim(), ignoreCase = true))
+        ) {
             return KeyCaptureDecision.AUTO_APPLY
         }
         return KeyCaptureDecision.CANDIDATE_READY
@@ -118,13 +124,15 @@ object RiotKeyExtractor {
             val rawKey = obj.get("apiKey")?.takeIf { !it.isJsonNull }?.asString
             val rawExpiry = obj.get("expiryText")?.takeIf { !it.isJsonNull }?.asString
             val hasRegenerateForm = obj.get("hasRegenerateForm")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
+            val regenRequestedRecently = obj.get("regenRequestedRecently")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
 
             RiotPortalSnapshot(
                 isLoggedIn = loggedIn,
                 hasLoginLink = hasLoginLink,
                 apiKey = extractFirstKey(rawKey),
                 expiryText = rawExpiry?.trim()?.takeIf { it.isNotEmpty() },
-                hasRegenerateForm = hasRegenerateForm
+                hasRegenerateForm = hasRegenerateForm,
+                regenRequestedRecently = regenRequestedRecently
             )
         }.getOrNull()
     }

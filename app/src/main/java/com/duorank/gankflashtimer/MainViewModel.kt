@@ -215,7 +215,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (loadedSettings.geminiApiKey.isNotBlank()) {
             probeGeminiOnStartup(loadedSettings.geminiApiKey, loadedSettings.geminiModel)
         }
+        if (loadedSettings.riotApiKey.isNotBlank()) {
+            probeRiotKeyOnStartup(
+                riotKey = loadedSettings.riotApiKey,
+                platform = loadedSettings.riotPlatform,
+                updatedAtMs = loadedSettings.riotKeyUpdatedAtMs
+            )
+        }
         checkForAppUpdate(manual = false)
+    }
+
+    private fun probeRiotKeyOnStartup(riotKey: String, platform: String, updatedAtMs: Long) {
+        if (RiotKeyExtractor.isWithinPropagationWindow(updatedAtMs)) {
+            _uiState.update {
+                it.copy(
+                    isWaitingRiotActivation = true,
+                    riotTestStatus = "방금 갱신한 Riot 키 서버 반영 확인 중...",
+                    scanStatusBanner = "방금 갱신한 Riot 키 서버 반영 확인 중..."
+                )
+            }
+            startRiotKeyActivationWatch(riotKey, platform)
+            return
+        }
+        viewModelScope.launch {
+            val res = riotClient.verifyApiKey(riotKey, platform)
+            val err = res.exceptionOrNull()
+            if (err is RiotApiAuthException) {
+                _uiState.update { cur ->
+                    if (cur.settings.riotApiKey.trim() == riotKey.trim() &&
+                        !cur.isWaitingRiotActivation &&
+                        !cur.isScanning &&
+                        cur.screen == AppScreen.SETUP
+                    ) {
+                        cur.copy(
+                            isRiotKeyExpiredError = true,
+                            scanErrorBanner = "Riot API 키가 만료되었습니다. 아래 버튼으로 바로 갱신하세요.",
+                            riotTestStatus = "Riot API 키가 만료되었습니다 (HTTP ${err.statusCode})."
+                        )
+                    } else {
+                        cur
+                    }
+                }
+            }
+        }
     }
 
     fun checkForAppUpdate(manual: Boolean = false) {
@@ -1641,8 +1683,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             riotActivationElapsedSec = elapsed,
                             isTestingRiot = false,
                             isRiotKeyExpiredError = false,
-                            riotTestStatus = "연결 성공 · 새 Riot 키 활성화 완료 ✓ (${elapsed}초)",
-                            scanStatusBanner = "새 Riot 키 활성화 완료 ✓ (${elapsed}초) · 이제 ⚡ 실시간 조회 가능",
+                            riotTestStatus = "연결 성공 · 새 Riot 키 검증 완료 ✓ (${elapsed}초)",
+                            scanStatusBanner = "새 Riot 키 검증 완료 ✓ (${elapsed}초) · 이제 ⚡ 실시간 조회 가능",
                             scanErrorBanner = null
                         )
                     }

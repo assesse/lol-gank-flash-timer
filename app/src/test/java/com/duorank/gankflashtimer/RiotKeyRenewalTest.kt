@@ -57,6 +57,33 @@ class RiotKeyRenewalTest {
             KeyCaptureDecision.AUTO_APPLY,
             RiotKeyExtractor.decideDomCapture(sampleKeyB, "", sampleKeyA)
         )
+        assertEquals(
+            KeyCaptureDecision.AUTO_APPLY,
+            RiotKeyExtractor.decideDomCapture(
+                detectedKey = sampleKeyB,
+                savedKey = sampleKeyA,
+                initialPortalKey = sampleKeyB,
+                regenRequestedRecently = true
+            )
+        )
+        assertEquals(
+            KeyCaptureDecision.AUTO_APPLY,
+            RiotKeyExtractor.decideDomCapture(
+                detectedKey = sampleKeyB,
+                savedKey = "",
+                initialPortalKey = null,
+                sawPortalWithoutKey = true
+            )
+        )
+        assertEquals(
+            KeyCaptureDecision.SAME_AS_SAVED,
+            RiotKeyExtractor.decideDomCapture(
+                detectedKey = sampleKeyA,
+                savedKey = sampleKeyA,
+                initialPortalKey = sampleKeyA,
+                regenRequestedRecently = true
+            )
+        )
     }
 
     @Test
@@ -106,7 +133,7 @@ class RiotKeyRenewalTest {
 
     @Test
     fun parsePortalSnapshot_supportsRawAndDoubleEncodedJson() {
-        val rawJson = """{"loggedIn":true,"hasLoginLink":false,"apiKey":"${sampleKeyA.lowercase()}","expiryText":"Expired on Dec 20","hasRegenerateForm":true}"""
+        val rawJson = """{"loggedIn":true,"hasLoginLink":false,"apiKey":"${sampleKeyA.lowercase()}","expiryText":"Expired on Dec 20","hasRegenerateForm":true,"regenRequestedRecently":true}"""
         val parsedRaw = RiotKeyExtractor.parsePortalSnapshot(rawJson)
         assertNotNull(parsedRaw)
         assertTrue(parsedRaw!!.isLoggedIn)
@@ -114,6 +141,7 @@ class RiotKeyRenewalTest {
         assertEquals(sampleKeyA, parsedRaw.apiKey)
         assertEquals("Expired on Dec 20", parsedRaw.expiryText)
         assertTrue(parsedRaw.hasRegenerateForm)
+        assertTrue(parsedRaw.regenRequestedRecently)
 
         val doubleEncoded = "\"{\\\"loggedIn\\\":false,\\\"hasLoginLink\\\":true,\\\"apiKey\\\":\\\"\\\",\\\"expiryText\\\":\\\"\\\",\\\"hasRegenerateForm\\\":false}\""
         val parsedEscaped = RiotKeyExtractor.parsePortalSnapshot(doubleEncoded)
@@ -123,6 +151,7 @@ class RiotKeyRenewalTest {
         assertNull(parsedEscaped.apiKey)
         assertNull(parsedEscaped.expiryText)
         assertFalse(parsedEscaped.hasRegenerateForm)
+        assertFalse(parsedEscaped.regenRequestedRecently)
 
         assertNull(RiotKeyExtractor.parsePortalSnapshot(null))
         assertNull(RiotKeyExtractor.parsePortalSnapshot("null"))

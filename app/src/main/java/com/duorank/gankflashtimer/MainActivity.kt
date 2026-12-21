@@ -399,14 +399,12 @@ class MainActivity : ComponentActivity() {
                             viewModel.applyRenewedRiotApiKey(key)
                             Toast.makeText(
                                 context,
-                                "새 Riot 키 저장 완료 · 서버 반영 확인 중 (1~2분 소요)",
+                                "새 Riot 키 자동 적용 완료 · 서버 검증 중 (1~2분 소요)",
                                 Toast.LENGTH_LONG
                             ).show()
                             showRiotRenewal = false
-                            if (reopenSettingsAfterRenewal) {
-                                reopenSettingsAfterRenewal = false
-                                showSettings = true
-                            }
+                            showSettings = false
+                            reopenSettingsAfterRenewal = false
                         },
                         onDismiss = {
                             showRiotRenewal = false
