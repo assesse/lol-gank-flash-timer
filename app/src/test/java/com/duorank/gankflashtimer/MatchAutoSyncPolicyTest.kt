@@ -66,29 +66,27 @@ class MatchAutoSyncPolicyTest {
     }
 
     @Test
-    fun nextInGamePoll_handlesLoadingClockSyncAndCap() {
-        val sync = MatchAutoSyncPolicy.nextInGamePoll(
+    fun estimateMidGameClockSec_ignoresEarlyLoadingWindow() {
+        val now = 1_760_000_000_000L
+        assertNull(MatchAutoSyncPolicy.estimateMidGameClockSec(0L, 15, now))
+        assertNull(MatchAutoSyncPolicy.estimateMidGameClockSec(0L, 60, now))
+        assertNull(MatchAutoSyncPolicy.estimateMidGameClockSec(0L, 179, now))
+        assertEquals(180, MatchAutoSyncPolicy.estimateMidGameClockSec(0L, 180, now))
+        assertEquals(620, MatchAutoSyncPolicy.estimateMidGameClockSec(0L, 620, now))
+    }
+
+    @Test
+    fun nextInGamePoll_skipsLoadingSyncAndWaitsUntilRemakeWindow() {
+        val start = MatchAutoSyncPolicy.nextInGamePoll(
             effectiveElapsedSec = 0,
             hasClockSynced = false,
             isClockManuallyAdjusted = false,
             loadingSyncAttempts = 0,
             consecutiveNotFoundCount = 0
         )
-        assertEquals(10, sync.delaySec)
-        assertEquals(InGamePollReason.LOADING_CLOCK_SYNC, sync.reason)
+        assertEquals(225, start.delaySec)
+        assertEquals(InGamePollReason.REMAKE_WINDOW_CHECK, start.reason)
 
-        // After 18 loading sync attempts (~3 min), transition to remake check window
-        val capped = MatchAutoSyncPolicy.nextInGamePoll(
-            effectiveElapsedSec = 0,
-            hasClockSynced = false,
-            isClockManuallyAdjusted = false,
-            loadingSyncAttempts = MatchAutoSyncPolicy.MAX_LOADING_CLOCK_ATTEMPTS,
-            consecutiveNotFoundCount = 0
-        )
-        assertEquals(225, capped.delaySec)
-        assertEquals(InGamePollReason.REMAKE_WINDOW_CHECK, capped.reason)
-
-        // Manual clock adjustment skips loading sync immediately
         val manual = MatchAutoSyncPolicy.nextInGamePoll(
             effectiveElapsedSec = 30,
             hasClockSynced = false,

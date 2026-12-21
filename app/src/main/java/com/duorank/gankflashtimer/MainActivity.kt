@@ -233,6 +233,14 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(uiState.screen) {
                     if (uiState.screen != AppScreen.IN_GAME) {
                         stopAllVoiceEngines()
+                    } else if (!uiState.isGameClockRunning && uiState.gameTimeSec == 0) {
+                        val micGranted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (micGranted) {
+                            startBestVoiceEngine()
+                        }
                     }
                 }
                 LaunchedEffect(uiState.forceLocalVoiceFallback) {

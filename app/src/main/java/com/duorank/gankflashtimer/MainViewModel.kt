@@ -1719,6 +1719,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         appliedSummaries.add("바론 취소")
                     }
                 }
+                VoiceAction.CLOCK_SYNC_00 -> {
+                    if (syncGameClockFromVoice(targetSec = 0, utteranceStartElapsedMs = castElapsedOverrideMs)) {
+                        appliedSummaries.add("협곡 진입 0:00 동기화")
+                    }
+                }
+                VoiceAction.CLOCK_SYNC_30 -> {
+                    val wasRunning = _uiState.value.isGameClockRunning
+                    if (syncGameClockFromVoice(
+                            targetSec = 30,
+                            utteranceStartElapsedMs = castElapsedOverrideMs,
+                            allowMidSyncCalibration = true
+                        )
+                    ) {
+                        appliedSummaries.add(if (wasRunning) "0:30 정밀 보정" else "미니언 생성 0:30 동기화")
+                    }
+                }
+                VoiceAction.CLOCK_SYNC_55 -> {
+                    if (syncGameClockFromVoice(targetSec = 55, utteranceStartElapsedMs = castElapsedOverrideMs)) {
+                        appliedSummaries.add("캠프 젠 0:55 동기화")
+                    }
+                }
             }
         }
 
@@ -2278,15 +2299,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 is LiveMatchProbeResult.Active -> {
                                     val live = probe.match
                                     if (MatchAutoSyncPolicy.shouldAutoEnterMatch(live.gameId, dismissedGameId)) {
-                                        val est = MatchAutoSyncPolicy.estimateGameTimeSec(
+                                        val est = MatchAutoSyncPolicy.estimateMidGameClockSec(
                                             gameStartTimeMs = live.gameStartTimeMs,
                                             gameLengthSec = live.gameLengthSec,
                                             nowEpochMs = System.currentTimeMillis()
                                         )
                                         val banner = if (est != null) {
-                                            "게임 시작 자동 감지 · 시간 ${FlashCalculator.formatClockMinSec(est)} 동기화"
+                                            "진행 중 게임 감지 · 시간 ${FlashCalculator.formatClockMinSec(est)} 동기화"
                                         } else {
-                                            "게임 로딩 감지 · 협곡 진입 시 시간 자동 동기화"
+                                            "게임 감지 · 아나운서 음성('협곡에 오신 것을...') 대기 중"
                                         }
                                         resetMatchStateForNewGame(live, banner)
                                         firstSetupTick = false
@@ -2366,36 +2387,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     val live = probe.match
                                     consecutiveNotFoundCount = 0
                                     if (live.gameId > 0L && activeGameId != null && live.gameId != activeGameId) {
-                                        resetMatchStateForNewGame(live, "새 게임 감지 · 라인업·시간 자동 갱신")
-                                    } else if (!hasClockAutoSynced && !isClockManuallyAdjusted) {
-                                        loadingClockSyncAttempts++
-                                        val est = MatchAutoSyncPolicy.estimateGameTimeSec(
-                                            gameStartTimeMs = live.gameStartTimeMs,
-                                            gameLengthSec = live.gameLengthSec,
-                                            nowEpochMs = System.currentTimeMillis()
-                                        )
-                                        if (est != null) {
-                                            val now = SystemClock.elapsedRealtime()
-                                            gameClockBaseSec = est
-                                            gameClockAnchorElapsedMs = now
-                                            hasClockAutoSynced = true
-                                            _uiState.update { stCur ->
-                                                stCur.copy(
-                                                    gameTimeSec = est,
-                                                    isGameClockRunning = true,
-                                                    trackerState = JungleTrackerEngine.evaluate(
-                                                        champion = stCur.enemyJungler,
-                                                        ourTeamSide = stCur.ourTeamSide,
-                                                        startSide = stCur.enemyStartSide,
-                                                        gameTimeSec = est
-                                                    )
-                                                )
-                                            }
-                                            showVoiceBanner(
-                                                "협곡 진입 감지 · 게임 시간 ${FlashCalculator.formatClockMinSec(est)} 동기화",
-                                                isError = false
-                                            )
-                                        }
+                                        resetMatchStateForNewGame(live, "새 게임 감지 · 라인업 자동 갱신")
                                     }
                                 }
                                 LiveMatchProbeResult.NotInGame -> {
@@ -2525,6 +2517,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         alertController.triggerUiConfirm(alertMode)
     }
 
+    private fun syncGameClockFromVoice(
+        targetSec: Int,
+        utteranceStartElapsedMs: Long?,
+        allowMidSyncCalibration: Boolean = false
+    ): Boolean {
+        val st = _uiState.value
+        val now = SystemClock.elapsedRealtime()
+        val anchor = utteranceStartElapsedMs?.coerceAtMost(now) ?: now
+        val elapsedSinceUtterance = ((now - anchor) / 1000L).toInt().coerceAtLeast(0)
+        val desiredNowSec = targetSec + elapsedSinceUtterance
+
+        val allowed = when (targetSec) {
+            0 -> !st.isGameClockRunning && st.gameTimeSec == 0
+            30 -> (!st.isGameClockRunning && st.gameTimeSec == 0) ||
+                (allowMidSyncCalibration &&
+                    st.isGameClockRunning &&
+                    !isClockManuallyAdjusted &&
+                    st.gameTimeSec in 15..48 &&
+                    kotlin.math.abs(st.gameTimeSec - desiredNowSec) >= 2)
+            55 -> !st.isGameClockRunning || st.gameTimeSec < 75
+            else -> false
+        }
+        if (!allowed) return false
+
+        gameClockBaseSec = targetSec
+        gameClockAnchorElapsedMs = anchor
+        hasClockAutoSynced = true
+
+        _uiState.update { cur ->
+            cur.copy(
+                gameTimeSec = desiredNowSec,
+                isGameClockRunning = true,
+                trackerState = JungleTrackerEngine.evaluate(
+                    champion = cur.enemyJungler,
+                    ourTeamSide = cur.ourTeamSide,
+                    startSide = cur.enemyStartSide,
+                    gameTimeSec = desiredNowSec
+                )
+            )
+        }
+        return true
+    }
+
     private fun applyLiveMatchResult(
         live: LiveMatchResult,
         preserveExistingRoleOrder: Boolean = false,
@@ -2535,7 +2570,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeGameId = live.gameId.takeIf { it > 0L }
         activeGameBoundAtElapsedMs = now
 
-        val estimatedSec = MatchAutoSyncPolicy.estimateGameTimeSec(
+        val estimatedSec = MatchAutoSyncPolicy.estimateMidGameClockSec(
             gameStartTimeMs = live.gameStartTimeMs,
             gameLengthSec = live.gameLengthSec,
             nowEpochMs = System.currentTimeMillis()

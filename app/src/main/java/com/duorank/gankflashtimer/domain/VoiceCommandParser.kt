@@ -3,7 +3,11 @@ package com.duorank.gankflashtimer.domain
 import kotlin.math.max
 import kotlin.math.min
 
-enum class VoiceAction(val labelKo: String, val isObjective: Boolean = false) {
+enum class VoiceAction(
+    val labelKo: String,
+    val isObjective: Boolean = false,
+    val isClockSync: Boolean = false
+) {
     FLASH_DOWN("점멸 시작"),
     FLASH_UP("점멸 취소"),
     ULT_DOWN("궁극기 시작"),
@@ -14,7 +18,10 @@ enum class VoiceAction(val labelKo: String, val isObjective: Boolean = false) {
     OBJ_DRAGON_CANCEL("용 타이머 취소", isObjective = true),
     OBJ_BARON_ALLY("우리 바론 획득", isObjective = true),
     OBJ_BARON_ENEMY("상대 바론 획득", isObjective = true),
-    OBJ_BARON_CANCEL("바론 타이머 취소", isObjective = true)
+    OBJ_BARON_CANCEL("바론 타이머 취소", isObjective = true),
+    CLOCK_SYNC_00("협곡 진입 0:00 동기화", isClockSync = true),
+    CLOCK_SYNC_30("미니언 생성 0:30 동기화", isClockSync = true),
+    CLOCK_SYNC_55("정글 캠프 0:55 동기화", isClockSync = true)
 }
 
 data class ParsedVoiceCommand(
@@ -167,6 +174,57 @@ object VoiceCommandParser {
         for (raw in hypotheses) {
             val parsed = parseSingle(raw, enemies)
             if (parsed.isNotEmpty()) return parsed
+        }
+        return emptyList()
+    }
+
+    private val CLOCK_00_TRIGGERS = listOf(
+        "소환사의협곡에오신", "협곡에오신것을", "협곡에오신", "오신것을환영", "소환사의협곡",
+        "welcometosummonersrift", "summonersrift",
+        "게임시작", "겜시작", "시계시작", "타이머시작"
+    )
+
+    private val CLOCK_30_TRIGGERS = listOf(
+        "미니언들이생성", "미니언이생성", "미니언생성되", "미니언생성됐", "미니언생성했", "미니언생성",
+        "minionshavespawned"
+    )
+
+    private val CLOCK_30_EXCLUDE = listOf(
+        "남았", "까지", "전", "예정"
+    )
+
+    private val CLOCK_55_TRIGGERS = listOf(
+        "55초", "오십오초", "정글젠", "캠프젠", "첫캠프젠"
+    )
+
+    private fun parseClockSyncCommands(cleaned: String, norm: String): List<ParsedVoiceCommand> {
+        val hasMinionExclude = CLOCK_30_EXCLUDE.any { norm.contains(it) }
+        if (!hasMinionExclude && CLOCK_30_TRIGGERS.any { norm.contains(it) }) {
+            return listOf(
+                ParsedVoiceCommand(
+                    role = EnemyRole.JG,
+                    action = VoiceAction.CLOCK_SYNC_30,
+                    matchedLabel = cleaned
+                )
+            )
+        }
+        if (CLOCK_00_TRIGGERS.any { norm.contains(it) }) {
+            return listOf(
+                ParsedVoiceCommand(
+                    role = EnemyRole.JG,
+                    action = VoiceAction.CLOCK_SYNC_00,
+                    matchedLabel = cleaned
+                )
+            )
+        }
+        if (CLOCK_55_TRIGGERS.any { norm.contains(it) }) {
+            return listOf(
+                ParsedVoiceCommand(
+                    role = EnemyRole.JG,
+                    action = VoiceAction.CLOCK_SYNC_55,
+                    matchedLabel = cleaned
+                )
+            )
         }
         return emptyList()
     }
@@ -328,6 +386,10 @@ object VoiceCommandParser {
             VoiceAction.OBJ_DRAGON_CANCEL,
             VoiceAction.OBJ_BARON_CANCEL -> hasObjectiveKeyword(rawText) &&
                 (norm.contains("취소") || norm.contains("리셋") || norm.contains("초기화") || norm.contains("잘못"))
+            VoiceAction.CLOCK_SYNC_00 -> CLOCK_00_TRIGGERS.any { norm.contains(it) }
+            VoiceAction.CLOCK_SYNC_30 -> CLOCK_30_EXCLUDE.none { norm.contains(it) } &&
+                CLOCK_30_TRIGGERS.any { norm.contains(it) }
+            VoiceAction.CLOCK_SYNC_55 -> CLOCK_55_TRIGGERS.any { norm.contains(it) }
         }
     }
 
@@ -336,6 +398,8 @@ object VoiceCommandParser {
         if (cleaned.isEmpty()) return emptyList()
 
         val norm = normalizeKo(cleaned)
+        val clockSyncCmds = parseClockSyncCommands(cleaned, norm)
+        if (clockSyncCmds.isNotEmpty()) return clockSyncCmds
         val objectiveCmds = parseObjectiveCommands(cleaned, norm)
         val matches = findAllTriggers(norm)
         if (matches.isEmpty()) return objectiveCmds

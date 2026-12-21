@@ -152,7 +152,7 @@ class GeminiAudioCommandClient {
         val prompt = """
             You are a Korean speech-to-text transcriber for a League of Legends player.
             Step 1: Classify the audio strictly into "audio_type":
-            - "clear_speech": clear, intelligible Korean human voice spoken to the microphone
+            - "clear_speech": clear, intelligible Korean human voice spoken to the microphone OR Korean League of Legends in-game announcer voice (e.g., "소환사의 협곡에 오신 것을 환영합니다", "미니언들이 생성되었습니다")
             - "clicks_or_sfx": keyboard clicks, mouse clicks, chimes, beeps, vibration buzz, game SFX, music
             - "noise_only": ambient hum, fan, breathing, silence
             - "unclear_mumble": faint or unintelligible background chatter
@@ -161,7 +161,8 @@ class GeminiAudioCommandClient {
             - If audio_type is NOT "clear_speech", return strictly: {"audio_type":"<type>","text":""}
             - If audio_type IS "clear_speech", transcribe literally what was spoken into "text".
 
-            Korean LoL spelling glossary (use ONLY when the speaker actually pronounces that word; NEVER invent or force these words from noise or ordinary talk):
+            Korean LoL spelling glossary (use ONLY when actually pronounced; NEVER invent or force these words from noise or ordinary talk):
+            - Announcer / Clock: 소환사의 협곡에 오신 것을 환영합니다, 미니언들이 생성되었습니다, 게임 시작, 55초
             - Terms: 노플, 노풀, 온플, 플, 점멸, 노궁, 온궁, 궁, 쿨감신, 용, 1용, 2용, 3용, 4용, 영혼, 장로, 바론, 탑, 정글, 미드, 원딜, 서폿
             - Active enemy champions: $activeChampNames
 
@@ -305,11 +306,22 @@ class GeminiAudioCommandClient {
                 "OBJ_BARON_ALLY", "BARON_ALLY" -> VoiceAction.OBJ_BARON_ALLY
                 "OBJ_BARON_ENEMY", "BARON_ENEMY" -> VoiceAction.OBJ_BARON_ENEMY
                 "OBJ_BARON_CANCEL", "BARON_CANCEL" -> VoiceAction.OBJ_BARON_CANCEL
+                "CLOCK_SYNC_00", "GAME_START" -> VoiceAction.CLOCK_SYNC_00
+                "CLOCK_SYNC_30", "MINIONS_SPAWN" -> VoiceAction.CLOCK_SYNC_30
+                "CLOCK_SYNC_55", "CAMPS_SPAWN" -> VoiceAction.CLOCK_SYNC_55
                 else -> null
             } ?: return@mapNotNull null
 
             if (!VoiceCommandParser.hasConfirmedActionCue(heard, action)) {
                 return@mapNotNull null
+            }
+
+            if (action.isClockSync) {
+                return@mapNotNull ParsedVoiceCommand(
+                    role = EnemyRole.JG,
+                    action = action,
+                    matchedLabel = heard.ifEmpty { action.labelKo }
+                )
             }
 
             if (action.isObjective) {

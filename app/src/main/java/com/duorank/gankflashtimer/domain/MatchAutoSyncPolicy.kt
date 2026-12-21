@@ -16,6 +16,7 @@ data class NextPollDecision(
 
 object MatchAutoSyncPolicy {
     const val SETUP_POLL_INTERVAL_SEC = 15
+    const val MID_GAME_FALLBACK_MIN_SEC = 180  // 3:00+ genuine mid-game join fallback (avoids loading-time skew)
     const val LOADING_CLOCK_POLL_INTERVAL_SEC = 10
     const val MAX_LOADING_CLOCK_ATTEMPTS = 18
 
@@ -53,26 +54,31 @@ object MatchAutoSyncPolicy {
         return null
     }
 
+    /**
+     * Returns an estimated game clock ONLY for genuine mid-game joins (>= 3:00),
+     * because Riot Spectator-v5 includes loading-screen duration in gameLength/gameStartTime.
+     * Fresh matches (< 3:00) return null so the app waits at 00:00 for exact announcer voice sync.
+     */
+    fun estimateMidGameClockSec(
+        gameStartTimeMs: Long,
+        gameLengthSec: Int,
+        nowEpochMs: Long
+    ): Int? {
+        val est = estimateGameTimeSec(gameStartTimeMs, gameLengthSec, nowEpochMs) ?: return null
+        return est.takeIf { it >= MID_GAME_FALLBACK_MIN_SEC }
+    }
+
     fun nextInGamePoll(
         effectiveElapsedSec: Int,
-        hasClockSynced: Boolean,
-        isClockManuallyAdjusted: Boolean,
-        loadingSyncAttempts: Int,
-        consecutiveNotFoundCount: Int
+        hasClockSynced: Boolean = true,
+        isClockManuallyAdjusted: Boolean = false,
+        loadingSyncAttempts: Int = 0,
+        consecutiveNotFoundCount: Int = 0
     ): NextPollDecision {
         if (consecutiveNotFoundCount >= 1) {
             return NextPollDecision(
                 delaySec = END_CONFIRM_RETRY_SEC,
                 reason = InGamePollReason.END_CONFIRM_RETRY
-            )
-        }
-        if (!hasClockSynced &&
-            !isClockManuallyAdjusted &&
-            loadingSyncAttempts < MAX_LOADING_CLOCK_ATTEMPTS
-        ) {
-            return NextPollDecision(
-                delaySec = LOADING_CLOCK_POLL_INTERVAL_SEC,
-                reason = InGamePollReason.LOADING_CLOCK_SYNC
             )
         }
         return when {
