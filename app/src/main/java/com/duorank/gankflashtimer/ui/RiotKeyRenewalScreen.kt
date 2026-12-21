@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -57,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +68,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.duorank.gankflashtimer.BuildConfig
+import com.duorank.gankflashtimer.R
 import com.duorank.gankflashtimer.domain.KeyCaptureDecision
 import com.duorank.gankflashtimer.domain.RiotKeyExtractor
 import com.duorank.gankflashtimer.domain.RiotPortalSnapshot
@@ -847,12 +850,23 @@ fun RiotKeyRenewalScreen(
                     .height(42.dp),
                 shape = RoundedCornerShape(10.dp)
             ) {
-                Text(
-                    text = "📋 클립보드 키 적용",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = HextechColors.CosmicCyan
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_hex_clipboard),
+                        contentDescription = null,
+                        tint = HextechColors.CosmicCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "클립보드 키 적용",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.CosmicCyan
+                    )
+                }
             }
         }
     }

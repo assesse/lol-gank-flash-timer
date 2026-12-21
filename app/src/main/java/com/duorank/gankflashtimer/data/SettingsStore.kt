@@ -2,9 +2,12 @@ package com.duorank.gankflashtimer.data
 
 import android.content.Context
 import com.duorank.gankflashtimer.domain.AlertMode
+import com.duorank.gankflashtimer.domain.RiotAccountProfiles
 import com.duorank.gankflashtimer.domain.TeamSide
 import com.duorank.gankflashtimer.domain.VoiceSensitivity
 import com.duorank.gankflashtimer.domain.VoiceTone
+import com.google.gson.Gson
+import com.google.gson.JsonParser
 
 data class AppSettings(
     val geminiApiKey: String = "",
@@ -12,6 +15,7 @@ data class AppSettings(
     val riotApiKey: String = SettingsStore.DEFAULT_RIOT_API_KEY,
     val riotKeyUpdatedAtMs: Long = 0L,
     val myRiotId: String = "",
+    val riotAccounts: List<String> = emptyList(),
     val riotPlatform: String = "kr",
     val teamSide: TeamSide = TeamSide.BLUE,
     val alertMode: AlertMode = AlertMode.SOUND_VIBRATE,
@@ -22,6 +26,16 @@ data class AppSettings(
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("lol_timer_prefs", Context.MODE_PRIVATE)
+    private val gson = Gson()
+
+    private fun readSavedAccounts(): List<String> {
+        val raw = prefs.getString(KEY_RIOT_ACCOUNTS, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JsonParser.parseString(raw).asJsonArray
+            arr.mapNotNull { el -> el.takeIf { it.isJsonPrimitive }?.asString }
+        }.getOrDefault(emptyList())
+    }
 
     fun load(): AppSettings {
         val storedRiotKey = if (prefs.contains(KEY_RIOT_API_KEY)) {
@@ -29,6 +43,8 @@ class SettingsStore(context: Context) {
         } else {
             DEFAULT_RIOT_API_KEY
         }
+        val rawMyRiotId = prefs.getString(KEY_MY_RIOT_ID, "") ?: ""
+        val (accounts, activeRiotId) = RiotAccountProfiles.migrateLegacy(readSavedAccounts(), rawMyRiotId)
         val sideName = prefs.getString(KEY_TEAM_SIDE, TeamSide.BLUE.name) ?: TeamSide.BLUE.name
         val alertName = prefs.getString(KEY_ALERT_MODE, AlertMode.SOUND_VIBRATE.name) ?: AlertMode.SOUND_VIBRATE.name
         val toneName = prefs.getString(KEY_VOICE_TONE, VoiceTone.FEMALE.name) ?: VoiceTone.FEMALE.name
@@ -39,7 +55,8 @@ class SettingsStore(context: Context) {
             geminiModel = prefs.getString(KEY_GEMINI_MODEL, "") ?: "",
             riotApiKey = storedRiotKey,
             riotKeyUpdatedAtMs = prefs.getLong(KEY_RIOT_KEY_UPDATED_AT, 0L),
-            myRiotId = prefs.getString(KEY_MY_RIOT_ID, "") ?: "",
+            myRiotId = activeRiotId,
+            riotAccounts = accounts,
             riotPlatform = prefs.getString(KEY_RIOT_PLATFORM, "kr") ?: "kr",
             teamSide = runCatching { TeamSide.valueOf(sideName) }.getOrDefault(TeamSide.BLUE),
             alertMode = runCatching { AlertMode.valueOf(alertName) }.getOrDefault(AlertMode.SOUND_VIBRATE),
@@ -58,11 +75,20 @@ class SettingsStore(context: Context) {
     ) {
         val prevRiotKey = prefs.getString(KEY_RIOT_API_KEY, "") ?: ""
         val cleanRiotKey = riotApiKey.trim()
+        val normalizedId = RiotAccountProfiles.normalize(myRiotId)
+        val (currentAccounts, _) = RiotAccountProfiles.migrateLegacy(readSavedAccounts(), prefs.getString(KEY_MY_RIOT_ID, "") ?: "")
+        val (updatedAccounts, addedOrExisting) = if (normalizedId.isNotBlank()) {
+            RiotAccountProfiles.addAccount(currentAccounts, normalizedId)
+        } else {
+            currentAccounts to null
+        }
+        val activeToStore = addedOrExisting ?: normalizedId
         val editor = prefs.edit()
             .putString(KEY_GEMINI_API_KEY, geminiApiKey.trim())
             .putString(KEY_GEMINI_MODEL, geminiModel.trim())
             .putString(KEY_RIOT_API_KEY, cleanRiotKey)
-            .putString(KEY_MY_RIOT_ID, myRiotId.trim())
+            .putString(KEY_MY_RIOT_ID, activeToStore)
+            .putString(KEY_RIOT_ACCOUNTS, gson.toJson(updatedAccounts))
             .putString(KEY_RIOT_PLATFORM, riotPlatform.trim().lowercase().ifEmpty { "kr" })
         if (cleanRiotKey != prevRiotKey) {
             editor.putLong(
@@ -71,6 +97,13 @@ class SettingsStore(context: Context) {
             )
         }
         editor.apply()
+    }
+
+    fun saveRiotAccounts(accounts: List<String>, activeRiotId: String) {
+        prefs.edit()
+            .putString(KEY_RIOT_ACCOUNTS, gson.toJson(accounts))
+            .putString(KEY_MY_RIOT_ID, RiotAccountProfiles.normalize(activeRiotId))
+            .apply()
     }
 
     fun saveRiotApiKey(
@@ -112,6 +145,7 @@ class SettingsStore(context: Context) {
         private const val KEY_RIOT_API_KEY = "riot_api_key"
         private const val KEY_RIOT_KEY_UPDATED_AT = "riot_key_updated_at"
         private const val KEY_MY_RIOT_ID = "my_riot_id"
+        private const val KEY_RIOT_ACCOUNTS = "riot_accounts_json"
         private const val KEY_RIOT_PLATFORM = "riot_platform"
         private const val KEY_TEAM_SIDE = "team_side"
         private const val KEY_ALERT_MODE = "alert_mode"

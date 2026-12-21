@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Angular speaker cone -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineJoin="miter"
+        android:pathData="M3.5,9.2 L7.5,9.2 L12.5,5 L12.5,19 L7.5,14.8 L3.5,14.8 Z" />
+    <!-- Crisp mute X -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="square"
+        android:pathData="M16,9.5 L21,14.5 M21,9.5 L16,14.5" />
+</vector>

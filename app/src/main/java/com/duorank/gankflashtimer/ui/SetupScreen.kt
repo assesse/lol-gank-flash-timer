@@ -26,6 +26,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -144,7 +145,12 @@ fun SetupScreen(
                         .clickable { onOpenSettings() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("⚙", fontSize = 17.sp, color = HextechColors.HextechGold)
+                    Icon(
+                        painter = painterResource(R.drawable.ic_hex_settings),
+                        contentDescription = "설정",
+                        tint = HextechColors.HextechGold,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }
@@ -165,19 +171,30 @@ fun SetupScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = if (uiState.isDownloadingUpdate) {
-                        "⬇ 업데이트 다운로드 중... ${uiState.updateDownloadProgress}%"
-                    } else {
-                        "⬇ 새 버전 ${updateRelease?.tagName.orEmpty()} 업데이트 가능"
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = HextechColors.HextechGold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
-                )
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_hex_update),
+                        contentDescription = null,
+                        tint = HextechColors.HextechGold,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (uiState.isDownloadingUpdate) {
+                            "업데이트 다운로드 중... ${uiState.updateDownloadProgress}%"
+                        } else {
+                            "새 버전 ${updateRelease?.tagName.orEmpty()} 업데이트 가능"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.HextechGold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(
                     modifier = Modifier
@@ -230,12 +247,23 @@ fun SetupScreen(
                         )
                     }
                 } else {
-                    Text(
-                        text = "📷 로딩화면 촬영",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = HextechColors.TextPrimary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_hex_camera),
+                            contentDescription = null,
+                            tint = HextechColors.CosmicCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "로딩화면 촬영",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HextechColors.TextPrimary
+                        )
+                    }
                 }
             }
 
@@ -248,7 +276,12 @@ fun SetupScreen(
                     .clickable(enabled = !uiState.isScanning) { onPickGalleryPhoto() },
                 contentAlignment = Alignment.Center
             ) {
-                Text("🖼", fontSize = 18.sp)
+                Icon(
+                    painter = painterResource(R.drawable.ic_hex_gallery),
+                    contentDescription = "이미지 첨부",
+                    tint = HextechColors.TextPrimary,
+                    modifier = Modifier.size(22.dp)
+                )
             }
 
             Box(
@@ -267,12 +300,23 @@ fun SetupScreen(
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "⚡ 실시간",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = HextechColors.HextechGold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_hex_live),
+                        contentDescription = null,
+                        tint = HextechColors.HextechGold,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "실시간",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HextechColors.HextechGold
+                    )
+                }
             }
         }
 
@@ -336,12 +380,23 @@ fun SetupScreen(
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "🔑 Riot 키 갱신",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = HextechColors.HextechGold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_hex_key),
+                                    contentDescription = null,
+                                    tint = HextechColors.HextechGold,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Riot 키 갱신",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = HextechColors.HextechGold
+                                )
+                            }
                         }
                     }
                 }

@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Chamfered Hextech camera body -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineJoin="miter"
+        android:pathData="M5,7 L8,7 L9.8,4.5 L14.2,4.5 L16,7 L19,7 L21,9 L21,17.5 L19,19.5 L5,19.5 L3,17.5 L3,9 Z" />
+    <!-- Diamond Hextech lens -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="miter"
+        android:pathData="M12,9 L16,13 L12,17 L8,13 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,11.6 L13.4,13 L12,14.4 L10.6,13 Z" />
+</vector>

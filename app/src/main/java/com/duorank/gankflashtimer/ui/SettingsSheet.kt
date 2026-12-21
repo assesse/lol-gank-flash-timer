@@ -1,11 +1,15 @@
 package com.duorank.gankflashtimer.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -36,14 +41,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.style.TextOverflow
 import com.duorank.gankflashtimer.BuildConfig
+import com.duorank.gankflashtimer.R
 import com.duorank.gankflashtimer.data.AppSettings
 import com.duorank.gankflashtimer.data.VoiceRecordingEntry
 import com.duorank.gankflashtimer.domain.AppReleaseInfo
@@ -73,6 +81,9 @@ fun SettingsSheet(
     isGeneratingVoices: Boolean,
     voiceGenStatus: String?,
     voiceRecordings: List<VoiceRecordingEntry>,
+    onSelectRiotAccount: (String) -> Unit,
+    onAddRiotAccount: (String) -> Boolean,
+    onRemoveRiotAccount: (String) -> Unit,
     onSelectVoiceTone: (VoiceTone) -> Unit,
     onSelectVoiceSensitivity: (VoiceSensitivity) -> Unit,
     onGenerateGeminiVoices: (String, VoiceTone) -> Unit,
@@ -95,6 +106,24 @@ fun SettingsSheet(
     var myRiotId by remember(settings.myRiotId) { mutableStateOf(settings.myRiotId) }
     var showGeminiKey by remember { mutableStateOf(false) }
 
+    // Multi-account add form state
+    var showAddAccountForm by remember(settings.riotAccounts.isEmpty()) {
+        mutableStateOf(settings.riotAccounts.isEmpty())
+    }
+    var newAccountDraft by remember { mutableStateOf("") }
+    var addAccountError by remember { mutableStateOf<String?>(null) }
+
+    // Collapsible sections (ordered by frequency & importance)
+    val riotHasIssue = riotKey.isBlank() || (riotTestStatus != null &&
+        "성공" !in riotTestStatus &&
+        "완료" !in riotTestStatus &&
+        "대기" !in riotTestStatus &&
+        "반영까지" !in riotTestStatus)
+    var expandRiotManual by remember { mutableStateOf(riotHasIssue) }
+    var expandRecordings by remember { mutableStateOf(false) }
+    var expandGemini by remember { mutableStateOf(settings.geminiApiKey.isBlank()) }
+    var expandUpdate by remember { mutableStateOf(availableUpdate != null || isDownloadingUpdate) }
+
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = HextechColors.HextechGold,
         unfocusedBorderColor = HextechColors.BorderSubtle,
@@ -114,341 +143,539 @@ fun SettingsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 16.dp)
                 .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "API · 소환사 연동 설정",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = HextechColors.HextechGold
-            )
-
-            // Gemini API Key (Google AI Pro Developer Credit)
-            OutlinedTextField(
-                value = geminiKey,
-                onValueChange = { geminiKey = it },
-                label = { Text("Gemini API 키 (로딩화면 촬영 인식)") },
-                placeholder = { Text("AIza...", color = HextechColors.TextMuted) },
-                visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    Text(
-                        text = if (showGeminiKey) "숨김" else "보기",
-                        color = HextechColors.CosmicCyan,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clickable { showGeminiKey = !showGeminiKey }
-                            .padding(horizontal = 8.dp)
-                    )
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = fieldColors
-            )
-
+            // Sheet title row
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.padding(horizontal = 4.dp)
             ) {
-                OutlinedTextField(
-                    value = geminiModel,
-                    onValueChange = { geminiModel = it },
-                    label = { Text("모델 (비우면 자동)") },
-                    placeholder = { Text("gemini-3.8-flash", color = HextechColors.TextMuted, fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = fieldColors
+                Icon(
+                    painter = painterResource(R.drawable.ic_hex_settings),
+                    contentDescription = null,
+                    tint = HextechColors.HextechGold,
+                    modifier = Modifier.size(20.dp)
                 )
-                OutlinedButton(
-                    onClick = { onTestGemini(geminiKey) },
-                    enabled = !isTestingGemini && geminiKey.isNotBlank(),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.height(54.dp)
-                ) {
-                    Text(
-                        text = if (isTestingGemini) "확인 중..." else "키 확인",
-                        color = HextechColors.CosmicCyan,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            if (geminiTestStatus != null) {
                 Text(
-                    text = geminiTestStatus,
-                    fontSize = 12.sp,
-                    color = if ("성공" in geminiTestStatus) HextechColors.SafeEmerald else HextechColors.DangerCrimson
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(HextechColors.BorderSubtle)
-            )
-
-            // My Riot ID
-            OutlinedTextField(
-                value = myRiotId,
-                onValueChange = { myRiotId = it },
-                label = { Text("내 소환사명#태그 (실시간 우통·진영 자동 인식)") },
-                placeholder = { Text("예: 내닉네임#KR1", color = HextechColors.TextMuted) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = fieldColors
-            )
-
-            // Riot API Key
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = riotKey,
-                    onValueChange = { riotKey = it },
-                    label = { Text("Riot API 키 (우통 8347 자동 확인)") },
-                    placeholder = { Text("RGAPI-...", color = HextechColors.TextMuted) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = fieldColors
-                )
-                OutlinedButton(
-                    onClick = { onTestRiot(riotKey, settings.riotPlatform) },
-                    enabled = !isTestingRiot && riotKey.isNotBlank(),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.height(54.dp)
-                ) {
-                    Text(
-                        text = if (isTestingRiot) "확인 중..." else "Riot 확인",
-                        color = HextechColors.HextechGold,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            OutlinedButton(
-                onClick = onOpenRiotKeyRenewal,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(
-                    text = "🔑 포털에서 Riot 키 갱신 (로그인 유지 · 자동 저장)",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = "설정",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
                     color = HextechColors.HextechGold
                 )
             }
 
-            if (riotTestStatus != null) {
-                val isSuccess = "성공" in riotTestStatus || "완료" in riotTestStatus
-                val isWaiting = isWaitingRiotActivation || "대기" in riotTestStatus || "반영까지" in riotTestStatus
-                val statusColor = when {
-                    isSuccess -> HextechColors.SafeEmerald
-                    isWaiting -> HextechColors.CosmicCyan
-                    else -> HextechColors.DangerCrimson
+            // 1. 소환사 계정 · Riot 연동 (가장 자주 전환/갱신하므로 최상단, 기본 펼침)
+            SettingsSectionCard(
+                iconRes = R.drawable.ic_hex_account,
+                iconTint = HextechColors.HextechGold,
+                title = "소환사 계정 · Riot 연동",
+                badgeText = if (settings.riotAccounts.isNotEmpty()) "${settings.riotAccounts.size}개" else null,
+                badgeColor = HextechColors.HextechGold,
+                collapsible = false,
+                expanded = true,
+                onToggleExpand = {},
+                headerAction = {
+                    if (settings.riotAccounts.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(HextechColors.HextechGold.copy(alpha = 0.16f))
+                                .border(1.dp, HextechColors.HextechGold.copy(alpha = 0.55f), RoundedCornerShape(7.dp))
+                                .clickable {
+                                    showAddAccountForm = !showAddAccountForm
+                                    addAccountError = null
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (showAddAccountForm) "닫기" else "+ 추가",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = HextechColors.HextechGold
+                            )
+                        }
+                    }
                 }
+            ) {
+                // Multi-account list
+                if (settings.riotAccounts.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        settings.riotAccounts.forEach { account ->
+                            val isActive = account.equals(settings.myRiotId, ignoreCase = true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isActive) HextechColors.HextechGold.copy(alpha = 0.14f)
+                                        else HextechColors.SurfaceElevated
+                                    )
+                                    .border(
+                                        width = if (isActive) 1.4.dp else 1.dp,
+                                        color = if (isActive) HextechColors.HextechGold else HextechColors.BorderSubtle,
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { onSelectRiotAccount(account) }
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    if (isActive) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(HextechColors.HextechGold)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "사용 중",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFF0A0E14)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = account,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isActive) HextechColors.TextPrimary else HextechColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF2B141A))
+                                        .border(1.dp, Color(0xFF7F1D1D).copy(alpha = 0.8f), RoundedCornerShape(6.dp))
+                                        .clickable { onRemoveRiotAccount(account) }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = "✕",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFCA5A5)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "등록된 소환사 계정이 없습니다. 아래에서 추가해 주세요.",
+                        fontSize = 11.sp,
+                        color = HextechColors.TextMuted
+                    )
+                }
+
+                // Inline add-account form
+                AnimatedVisibility(visible = showAddAccountForm) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = newAccountDraft,
+                                onValueChange = {
+                                    newAccountDraft = it
+                                    addAccountError = null
+                                },
+                                label = { Text("소환사명#태그 추가") },
+                                placeholder = { Text("예: 내닉네임#KR1", color = HextechColors.TextMuted) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = fieldColors
+                            )
+                            Button(
+                                onClick = {
+                                    if (onAddRiotAccount(newAccountDraft)) {
+                                        newAccountDraft = ""
+                                        addAccountError = null
+                                        showAddAccountForm = false
+                                    } else {
+                                        addAccountError = "소환사명#태그 형식으로 입력하세요 (예: 닉네임#KR1)."
+                                    }
+                                },
+                                enabled = newAccountDraft.isNotBlank(),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 15.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HextechColors.HextechGold,
+                                    contentColor = Color(0xFF0A0E14)
+                                )
+                            ) {
+                                Text("추가", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+                        if (addAccountError != null) {
+                            Text(
+                                text = addAccountError.orEmpty(),
+                                fontSize = 11.sp,
+                                color = HextechColors.DangerCrimson
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(HextechColors.BorderSubtle)
+                )
+
+                // Primary 1-tap Riot key renewal button
+                Button(
+                    onClick = onOpenRiotKeyRenewal,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HextechColors.HextechGold.copy(alpha = 0.16f),
+                        contentColor = HextechColors.HextechGold
+                    )
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_hex_key),
+                        contentDescription = null,
+                        tint = HextechColors.HextechGold,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "포털에서 Riot 키 갱신 (자동 적용)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+
+                if (riotTestStatus != null) {
+                    val isSuccess = "성공" in riotTestStatus || "완료" in riotTestStatus
+                    val isWaiting = isWaitingRiotActivation || "대기" in riotTestStatus || "반영까지" in riotTestStatus
+                    val statusColor = when {
+                        isSuccess -> HextechColors.SafeEmerald
+                        isWaiting -> HextechColors.CosmicCyan
+                        else -> HextechColors.DangerCrimson
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isWaitingRiotActivation) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                strokeWidth = 2.dp,
+                                color = HextechColors.CosmicCyan
+                            )
+                        }
+                        Text(
+                            text = riotTestStatus,
+                            fontSize = 11.sp,
+                            color = statusColor,
+                            lineHeight = 15.sp
+                        )
+                    }
+                }
+
+                RiotKeyExtractor.formatKeyAgeHint(settings.riotKeyUpdatedAtMs)?.let { ageHint ->
+                    Text(
+                        text = ageHint,
+                        fontSize = 11.sp,
+                        color = if ("만료 예상" in ageHint) HextechColors.WarningAmber else HextechColors.TextMuted
+                    )
+                }
+
+                // Collapsible manual Riot API key entry
+                val manualChevronRot by animateFloatAsState(
+                    targetValue = if (expandRiotManual) 180f else 0f,
+                    label = "riotManualChevron"
+                )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { expandRiotManual = !expandRiotManual }
+                        .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    if (isWaitingRiotActivation) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = HextechColors.CosmicCyan
+                    Text(
+                        text = "직접 입력 · 수동 확인",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = HextechColors.TextSecondary
+                    )
+                    Icon(
+                        painter = painterResource(R.drawable.ic_hex_chevron),
+                        contentDescription = null,
+                        tint = HextechColors.TextMuted,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .rotate(manualChevronRot)
+                    )
+                }
+
+                AnimatedVisibility(visible = expandRiotManual) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = riotKey,
+                                onValueChange = { riotKey = it },
+                                label = { Text("Riot API 키 (우통 8347)") },
+                                placeholder = { Text("RGAPI-...", color = HextechColors.TextMuted) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = fieldColors
+                            )
+                            OutlinedButton(
+                                onClick = { onTestRiot(riotKey, settings.riotPlatform) },
+                                enabled = !isTestingRiot && riotKey.isNotBlank(),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.height(52.dp)
+                            ) {
+                                Text(
+                                    text = if (isTestingRiot) "확인..." else "확인",
+                                    color = HextechColors.HextechGold,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        Text(
+                            text = "개발자 키(RGAPI)는 24시간마다 만료되며, 만료 시 로딩화면 '영감' 룬 자동 판별로 동작합니다.",
+                            fontSize = 10.sp,
+                            color = HextechColors.TextMuted,
+                            lineHeight = 14.sp
                         )
                     }
-                    Text(
-                        text = riotTestStatus,
-                        fontSize = 12.sp,
-                        color = statusColor,
-                        lineHeight = 16.sp
-                    )
                 }
             }
 
-            RiotKeyExtractor.formatKeyAgeHint(settings.riotKeyUpdatedAtMs)?.let { ageHint ->
+            // 2. 음성 인식 · 브리핑 (환경 따라 자주 변경 -> 기본 펼침)
+            SettingsSectionCard(
+                iconRes = R.drawable.ic_hex_sound,
+                iconTint = HextechColors.CosmicCyan,
+                title = "음성 인식 · 브리핑",
+                badgeText = settings.voiceSensitivity.labelKo,
+                badgeColor = HextechColors.CosmicCyan,
+                collapsible = false,
+                expanded = true,
+                onToggleExpand = {}
+            ) {
                 Text(
-                    text = ageHint,
+                    text = "음성 포착 민감도",
                     fontSize = 11.sp,
-                    color = if ("만료 예상" in ageHint) HextechColors.WarningAmber else HextechColors.TextMuted
-                )
-            }
-
-            Text(
-                text = "개발자 키(RGAPI)는 24시간마다 갱신되며, 만료 시 로딩화면 '영감' 룬 자동 판별 및 OP.GG 실시간 탭으로 즉시 전환됩니다.",
-                fontSize = 11.sp,
-                color = HextechColors.TextSecondary,
-                lineHeight = 16.sp
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Voice Tone Selector (여성 비서 / 남성 관제관)
-            Text(
-                text = "음성 브리핑 톤 (캠프 · 점멸 알림)",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = HextechColors.TextSecondary
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                VoiceTone.entries.forEach { tone ->
-                    val selected = settings.voiceTone == tone
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (selected) HextechColors.HextechGold.copy(alpha = 0.22f)
-                                else HextechColors.SurfaceElevated
-                            )
-                            .border(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) HextechColors.HextechGold else HextechColors.BorderSubtle,
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .clickable { onSelectVoiceTone(tone) }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = tone.labelKo,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-                            color = if (selected) HextechColors.HextechGold else HextechColors.TextPrimary
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { onGenerateGeminiVoices(geminiKey, settings.voiceTone) },
-                    enabled = !isGeneratingVoices && geminiKey.isNotBlank(),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = if (isGeneratingVoices) "생성 중..." else "✨ Gemini 음성 생성",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = HextechColors.HextechGold
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = { onTestAlertSound(settings.voiceTone) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = "🔊 소리 · 음성 테스트",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = HextechColors.CosmicCyan
-                    )
-                }
-            }
-
-            if (voiceGenStatus != null) {
-                Text(
-                    text = voiceGenStatus,
-                    fontSize = 12.sp,
-                    color = if (voiceGenStatus.startsWith("✓")) HextechColors.SafeEmerald else HextechColors.TextSecondary
-                )
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Voice Sensitivity Selector (민감 / 표준 / 엄격(PC방))
-            Text(
-                text = "음성 포착 민감도 (환경 맞춤 설정)",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = HextechColors.TextSecondary
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                VoiceSensitivity.entries.forEach { sens ->
-                    val selected = settings.voiceSensitivity == sens
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (selected) HextechColors.CosmicCyan.copy(alpha = 0.20f)
-                                else HextechColors.SurfaceElevated
-                            )
-                            .border(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) HextechColors.CosmicCyan else HextechColors.BorderSubtle,
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .clickable { onSelectVoiceSensitivity(sens) }
-                            .padding(vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = sens.labelKo,
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-                            color = if (selected) HextechColors.CosmicCyan else HextechColors.TextPrimary
-                        )
-                    }
-                }
-            }
-            Text(
-                text = "조용한 방은 민감, 일반 환경은 표준(권장), 시끄러운 PC방은 엄격(PC방)을 선택하세요.",
-                fontSize = 11.sp,
-                color = HextechColors.TextMuted
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Voice Recording Auto-Save & Playback Review
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "🎙 음성 인식 녹음본 자동저장 (${voiceRecordings.size})",
-                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = HextechColors.TextSecondary
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VoiceSensitivity.entries.forEach { sens ->
+                        val selected = settings.voiceSensitivity == sens
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    if (selected) HextechColors.CosmicCyan.copy(alpha = 0.20f)
+                                    else HextechColors.SurfaceElevated
+                                )
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) HextechColors.CosmicCyan else HextechColors.BorderSubtle,
+                                    shape = RoundedCornerShape(9.dp)
+                                )
+                                .clickable { onSelectVoiceSensitivity(sens) }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = sens.labelKo,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                color = if (selected) HextechColors.CosmicCyan else HextechColors.TextPrimary
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "조용한 방은 민감, 일반은 표준(권장), PC방은 엄격을 선택하세요.",
+                    fontSize = 10.sp,
+                    color = HextechColors.TextMuted
+                )
+
+                Text(
+                    text = "브리핑 음성 톤",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = HextechColors.TextSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VoiceTone.entries.forEach { tone ->
+                        val selected = settings.voiceTone == tone
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    if (selected) HextechColors.HextechGold.copy(alpha = 0.22f)
+                                    else HextechColors.SurfaceElevated
+                                )
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) HextechColors.HextechGold else HextechColors.BorderSubtle,
+                                    shape = RoundedCornerShape(9.dp)
+                                )
+                                .clickable { onSelectVoiceTone(tone) }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = tone.labelKo,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                color = if (selected) HextechColors.HextechGold else HextechColors.TextPrimary
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onGenerateGeminiVoices(geminiKey, settings.voiceTone) },
+                        enabled = !isGeneratingVoices && geminiKey.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_hex_spark),
+                            contentDescription = null,
+                            tint = HextechColors.HextechGold,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (isGeneratingVoices) "생성 중..." else "음성 생성",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HextechColors.HextechGold
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { onTestAlertSound(settings.voiceTone) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_hex_sound),
+                            contentDescription = null,
+                            tint = HextechColors.CosmicCyan,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "소리 테스트",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HextechColors.CosmicCyan
+                        )
+                    }
+                }
+
+                if (voiceGenStatus != null) {
+                    Text(
+                        text = voiceGenStatus,
+                        fontSize = 11.sp,
+                        color = if (voiceGenStatus.startsWith("✓")) HextechColors.SafeEmerald else HextechColors.TextSecondary
+                    )
+                }
+            }
+
+            // 3. 음성 녹음본 보관함 (필요할 때만 펼쳐 확인 -> 기본 접힘)
+            val autoSave = settings.autoSaveVoiceClips
+            SettingsSectionCard(
+                iconRes = R.drawable.ic_hex_mic,
+                iconTint = if (autoSave) HextechColors.SafeEmerald else HextechColors.TextSecondary,
+                title = "음성 녹음본 (${voiceRecordings.size})",
+                badgeText = null,
+                badgeColor = HextechColors.SafeEmerald,
+                collapsible = true,
+                expanded = expandRecordings,
+                onToggleExpand = { expandRecordings = !expandRecordings },
+                headerAction = {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (autoSave) HextechColors.SafeEmerald.copy(alpha = 0.2f) else HextechColors.SurfaceElevated)
+                            .border(
+                                width = 1.dp,
+                                color = if (autoSave) HextechColors.SafeEmerald else HextechColors.BorderSubtle,
+                                shape = RoundedCornerShape(7.dp)
+                            )
+                            .clickable { onToggleAutoSaveVoice(!autoSave) }
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = if (autoSave) "자동저장 ON" else "OFF",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (autoSave) HextechColors.SafeEmerald else HextechColors.TextMuted
+                        )
+                    }
+                }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "최근 50개 .wav 자동 보관",
+                        fontSize = 11.sp,
+                        color = HextechColors.TextMuted
+                    )
                     if (voiceRecordings.isNotEmpty()) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(7.dp))
                                 .background(Color(0xFF2B141A))
-                                .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(8.dp))
+                                .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
                                 .clickable { onClearVoiceRecordings() }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
@@ -460,75 +687,44 @@ fun SettingsSheet(
                             )
                         }
                     }
-                    val autoSave = settings.autoSaveVoiceClips
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (autoSave) HextechColors.SafeEmerald.copy(alpha = 0.22f) else HextechColors.SurfaceElevated)
-                            .border(
-                                width = 1.dp,
-                                color = if (autoSave) HextechColors.SafeEmerald else HextechColors.BorderSubtle,
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            .clickable { onToggleAutoSaveVoice(!autoSave) }
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = if (autoSave) "자동저장 ON" else "자동저장 OFF",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (autoSave) HextechColors.SafeEmerald else HextechColors.TextMuted
-                        )
-                    }
                 }
-            }
-            Text(
-                text = "내장 저장소(Recordings/LoLGankTimer) 및 앱 내에 최근 50개가 .wav로 자동 저장됩니다.",
-                fontSize = 11.sp,
-                color = HextechColors.TextMuted
-            )
 
-            if (voiceRecordings.isEmpty()) {
-                Text(
-                    text = "아직 저장된 녹음본이 없습니다. 인게임에서 마이크(🎙)가 켜진 상태로 발화하면 여기에 저장됩니다.",
-                    fontSize = 11.sp,
-                    color = HextechColors.TextMuted,
-                    modifier = Modifier.padding(vertical = 4.dp)
-                )
-            } else {
-                var showAllRecordings by remember { mutableStateOf(false) }
-                val visibleRecordings = if (showAllRecordings) voiceRecordings else voiceRecordings.take(6)
-                val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+                if (voiceRecordings.isEmpty()) {
+                    Text(
+                        text = "아직 저장된 녹음본이 없습니다. 인게임에서 마이크가 켜진 상태로 발화하면 저장됩니다.",
+                        fontSize = 11.sp,
+                        color = HextechColors.TextMuted,
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
+                } else {
+                    var showAllRecordings by remember { mutableStateOf(false) }
+                    val visibleRecordings = if (showAllRecordings) voiceRecordings else voiceRecordings.take(6)
+                    val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
 
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    visibleRecordings.forEach { rec ->
-                        val statusTag = when {
-                            rec.wasTriggered -> "발동"
-                            rec.isError -> "오류"
-                            else -> "무시"
-                        }
-                        val statusColor = when {
-                            rec.wasTriggered -> HextechColors.SafeEmerald
-                            rec.isError -> HextechColors.DangerCrimson
-                            else -> HextechColors.TextMuted
-                        }
-                        val secStr = String.format(Locale.US, "%.1fs", rec.durationMs / 1000.0)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(HextechColors.SurfaceElevated)
-                                .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        visibleRecordings.forEach { rec ->
+                            val statusTag = when {
+                                rec.wasTriggered -> "발동"
+                                rec.isError -> "오류"
+                                else -> "무시"
+                            }
+                            val statusColor = when {
+                                rec.wasTriggered -> HextechColors.SafeEmerald
+                                rec.isError -> HextechColors.DangerCrimson
+                                else -> HextechColors.TextMuted
+                            }
+                            val secStr = String.format(Locale.US, "%.1fs", rec.durationMs / 1000.0)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(HextechColors.SurfaceElevated)
+                                    .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(9.dp))
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -554,164 +750,239 @@ fun SettingsSheet(
                                         color = HextechColors.TextSecondary
                                     )
                                 }
-                            }
-                            Text(
-                                text = "인식: \"${rec.heardText.ifBlank { "(무음/미인식)" }}\" → ${rec.resultSummary}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = HextechColors.TextPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(Color(0xFF102837))
-                                        .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.6f), RoundedCornerShape(7.dp))
-                                        .clickable { onPlayVoiceRecording(rec) }
-                                        .padding(vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
+                                Text(
+                                    text = "인식: \"${rec.heardText.ifBlank { "(무음/미인식)" }}\" → ${rec.resultSummary}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = HextechColors.TextPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text("▶ 재생", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = HextechColors.CosmicCyan)
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(HextechColors.SurfaceDark)
-                                        .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(7.dp))
-                                        .clickable { onShareVoiceRecording(rec) }
-                                        .padding(vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("공유", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(Color(0xFF2B141A))
-                                        .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
-                                        .clickable { onDeleteVoiceRecording(rec.id) }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("✕", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(Color(0xFF102837))
+                                            .border(1.dp, HextechColors.CosmicCyan.copy(alpha = 0.6f), RoundedCornerShape(7.dp))
+                                            .clickable { onPlayVoiceRecording(rec) }
+                                            .padding(vertical = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("▶ 재생", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = HextechColors.CosmicCyan)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(HextechColors.SurfaceDark)
+                                            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(7.dp))
+                                            .clickable { onShareVoiceRecording(rec) }
+                                            .padding(vertical = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("공유", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = HextechColors.TextPrimary)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(Color(0xFF2B141A))
+                                            .border(1.dp, Color(0xFF7F1D1D), RoundedCornerShape(7.dp))
+                                            .clickable { onDeleteVoiceRecording(rec.id) }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("✕", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    if (voiceRecordings.size > 6) {
-                        Box(
+                        if (voiceRecordings.size > 6) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(HextechColors.SurfaceElevated)
+                                    .clickable { showAllRecordings = !showAllRecordings }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (showAllRecordings) "최근 6개만 보기" else "이전 녹음본 ${voiceRecordings.size - 6}개 더 보기",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HextechColors.HextechGold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Gemini AI 설정 (한 번 설정하면 거의 안 바꿈 -> 키 있으면 기본 접힘)
+            SettingsSectionCard(
+                iconRes = R.drawable.ic_hex_spark,
+                iconTint = if (geminiKey.isNotBlank()) HextechColors.SafeEmerald else HextechColors.WarningAmber,
+                title = "Gemini AI 설정",
+                badgeText = if (geminiKey.isNotBlank()) "설정됨" else "미설정",
+                badgeColor = if (geminiKey.isNotBlank()) HextechColors.SafeEmerald else HextechColors.WarningAmber,
+                collapsible = true,
+                expanded = expandGemini,
+                onToggleExpand = { expandGemini = !expandGemini }
+            ) {
+                OutlinedTextField(
+                    value = geminiKey,
+                    onValueChange = { geminiKey = it },
+                    label = { Text("Gemini API 키 (로딩화면 · 음성)") },
+                    placeholder = { Text("AIza...", color = HextechColors.TextMuted) },
+                    visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        Text(
+                            text = if (showGeminiKey) "숨김" else "보기",
+                            color = HextechColors.CosmicCyan,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(HextechColors.SurfaceElevated)
-                                .clickable { showAllRecordings = !showAllRecordings }
-                                .padding(vertical = 7.dp),
-                            contentAlignment = Alignment.Center
+                                .clickable { showGeminiKey = !showGeminiKey }
+                                .padding(horizontal = 8.dp)
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = fieldColors
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = geminiModel,
+                        onValueChange = { geminiModel = it },
+                        label = { Text("모델 (비우면 자동)") },
+                        placeholder = { Text("gemini-3.8-flash", color = HextechColors.TextMuted, fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = fieldColors
+                    )
+                    OutlinedButton(
+                        onClick = { onTestGemini(geminiKey) },
+                        enabled = !isTestingGemini && geminiKey.isNotBlank(),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.height(52.dp)
+                    ) {
+                        Text(
+                            text = if (isTestingGemini) "확인..." else "키 확인",
+                            color = HextechColors.CosmicCyan,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                if (geminiTestStatus != null) {
+                    Text(
+                        text = geminiTestStatus,
+                        fontSize = 11.sp,
+                        color = if ("성공" in geminiTestStatus) HextechColors.SafeEmerald else HextechColors.DangerCrimson
+                    )
+                }
+            }
+
+            // 5. 앱 정보 · 업데이트 (새 버전 있을 때만 기본 펼침)
+            SettingsSectionCard(
+                iconRes = R.drawable.ic_hex_update,
+                iconTint = if (availableUpdate != null) HextechColors.HextechGold else HextechColors.TextSecondary,
+                title = "앱 정보 · 업데이트",
+                badgeText = availableUpdate?.tagName ?: "v${BuildConfig.VERSION_NAME}",
+                badgeColor = if (availableUpdate != null) HextechColors.HextechGold else HextechColors.TextMuted,
+                collapsible = true,
+                expanded = expandUpdate,
+                onToggleExpand = { expandUpdate = !expandUpdate }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (availableUpdate != null) {
+                        OutlinedButton(
+                            onClick = onStartAppUpdate,
+                            enabled = !isDownloadingUpdate,
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(42.dp),
+                            shape = RoundedCornerShape(10.dp)
                         ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_hex_update),
+                                contentDescription = null,
+                                tint = HextechColors.HextechGold,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = if (showAllRecordings) "최근 6개만 보기 ▴" else "이전 녹음본 ${voiceRecordings.size - 6}개 더 보기 ▾",
-                                fontSize = 11.sp,
+                                text = if (isDownloadingUpdate) {
+                                    "다운로드 ${updateDownloadProgress}%"
+                                } else {
+                                    "${availableUpdate.tagName} 업데이트"
+                                },
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = HextechColors.HextechGold
                             )
                         }
                     }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(HextechColors.BorderSubtle)
-            )
-
-            // App Auto-Update Section
-            Text(
-                text = "앱 업데이트 (현재 버전: v${BuildConfig.VERSION_NAME})",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = HextechColors.TextSecondary
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (availableUpdate != null) {
                     OutlinedButton(
-                        onClick = onStartAppUpdate,
-                        enabled = !isDownloadingUpdate,
+                        onClick = onCheckAppUpdate,
+                        enabled = !isCheckingUpdate && !isDownloadingUpdate,
                         modifier = Modifier
-                            .weight(1.3f)
-                            .height(44.dp),
-                        shape = RoundedCornerShape(12.dp)
+                            .weight(1f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(10.dp)
                     ) {
                         Text(
-                            text = if (isDownloadingUpdate) {
-                                "다운로드 중 ${updateDownloadProgress}%"
-                            } else {
-                                "⬇ ${availableUpdate.tagName} 지금 업데이트"
-                            },
+                            text = if (isCheckingUpdate) "확인 중..." else "업데이트 확인",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = HextechColors.HextechGold
+                            color = HextechColors.CosmicCyan
                         )
                     }
                 }
-                OutlinedButton(
-                    onClick = onCheckAppUpdate,
-                    enabled = !isCheckingUpdate && !isDownloadingUpdate,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
+
+                if (isDownloadingUpdate) {
+                    LinearProgressIndicator(
+                        progress = { updateDownloadProgress / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = HextechColors.HextechGold,
+                        trackColor = HextechColors.SurfaceElevated
+                    )
+                }
+
+                if (updateStatusMessage != null) {
+                    val color = when {
+                        "최신 버전" in updateStatusMessage || "완료" in updateStatusMessage -> HextechColors.SafeEmerald
+                        "실패" in updateStatusMessage -> HextechColors.DangerCrimson
+                        else -> HextechColors.CosmicCyan
+                    }
                     Text(
-                        text = if (isCheckingUpdate) "확인 중..." else "🔄 업데이트 확인",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = HextechColors.CosmicCyan
+                        text = updateStatusMessage,
+                        fontSize = 11.sp,
+                        color = color
                     )
                 }
             }
 
-            if (isDownloadingUpdate) {
-                LinearProgressIndicator(
-                    progress = { updateDownloadProgress / 100f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
-                    color = HextechColors.HextechGold,
-                    trackColor = HextechColors.SurfaceElevated
-                )
-            }
-
-            if (updateStatusMessage != null) {
-                val color = when {
-                    "최신 버전" in updateStatusMessage || "완료" in updateStatusMessage -> HextechColors.SafeEmerald
-                    "실패" in updateStatusMessage -> HextechColors.DangerCrimson
-                    else -> HextechColors.CosmicCyan
-                }
-                Text(
-                    text = updateStatusMessage,
-                    fontSize = 11.sp,
-                    color = color
-                )
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
             Button(
                 onClick = {
@@ -729,6 +1000,114 @@ fun SettingsSheet(
             ) {
                 Text("저장", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    iconRes: Int,
+    iconTint: Color,
+    title: String,
+    badgeText: String?,
+    badgeColor: Color,
+    collapsible: Boolean,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    headerAction: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "sectionChevron"
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(HextechColors.SurfaceCard)
+            .border(1.dp, HextechColors.BorderSubtle, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (collapsible) Modifier.clickable { onToggleExpand() } else Modifier),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = HextechColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (badgeText != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(badgeColor.copy(alpha = 0.16f))
+                            .border(0.8.dp, badgeColor.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = badgeText,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeColor
+                        )
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                headerAction?.invoke()
+                if (collapsible) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_hex_chevron),
+                        contentDescription = null,
+                        tint = HextechColors.TextSecondary,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .rotate(chevronRot)
+                    )
+                }
+            }
+        }
+
+        if (collapsible) {
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    content = content
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                content = content
+            )
         }
     }
 }

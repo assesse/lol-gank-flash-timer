@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -258,10 +259,15 @@ fun InGameScreen(
                         }
                     }
 
-                    val alertIcon = when (uiState.settings.alertMode) {
-                        AlertMode.SOUND_VIBRATE -> "🔊"
-                        AlertMode.VIBRATE_ONLY -> "📳"
-                        AlertMode.VISUAL_ONLY -> "🔇"
+                    val alertIconRes = when (uiState.settings.alertMode) {
+                        AlertMode.SOUND_VIBRATE -> R.drawable.ic_hex_sound
+                        AlertMode.VIBRATE_ONLY -> R.drawable.ic_hex_vibrate
+                        AlertMode.VISUAL_ONLY -> R.drawable.ic_hex_mute
+                    }
+                    val alertIconTint = when (uiState.settings.alertMode) {
+                        AlertMode.SOUND_VIBRATE -> HextechColors.HextechGold
+                        AlertMode.VIBRATE_ONLY -> HextechColors.CosmicCyan
+                        AlertMode.VISUAL_ONLY -> HextechColors.TextMuted
                     }
                     val micBg = when {
                         uiState.isVoiceSpeechActive || uiState.isAnalyzingVoice ->
@@ -274,6 +280,11 @@ fun InGameScreen(
                         uiState.isVoiceSpeechActive || uiState.isAnalyzingVoice -> HextechColors.CosmicCyan
                         uiState.isVoiceListening -> HextechColors.SafeEmerald
                         else -> HextechColors.BorderSubtle
+                    }
+                    val micTint = when {
+                        uiState.isVoiceSpeechActive || uiState.isAnalyzingVoice -> HextechColors.CosmicCyan
+                        uiState.isVoiceListening -> HextechColors.SafeEmerald
+                        else -> HextechColors.TextSecondary
                     }
                     Box(
                         modifier = Modifier
@@ -288,7 +299,12 @@ fun InGameScreen(
                             .clickable { onToggleVoice() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(if (uiState.isVoiceListening) "🎙" else "🎤", fontSize = 14.sp)
+                        Icon(
+                            painter = painterResource(R.drawable.ic_hex_mic),
+                            contentDescription = "음성 인식",
+                            tint = micTint,
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
 
                     Box(
@@ -300,15 +316,20 @@ fun InGameScreen(
                             .clickable { onCycleAlertMode() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(alertIcon, fontSize = 15.sp)
+                        Icon(
+                            painter = painterResource(alertIconRes),
+                            contentDescription = "알림 모드",
+                            tint = alertIconTint,
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
                 }
             }
 
             // 2. Upper Tactical Panel: Auto-collapses after 1st clear briefing so Flash cards expand larger
             val pillText = uiState.lastVoiceFeedback ?: when {
-                uiState.isAnalyzingVoice -> "🎙 음성 인식 중..."
-                uiState.isVoiceSpeechActive -> "🎙 듣는 중..."
+                uiState.isAnalyzingVoice -> "음성 인식 중..."
+                uiState.isVoiceSpeechActive -> "듣는 중..."
                 else -> null
             }
 

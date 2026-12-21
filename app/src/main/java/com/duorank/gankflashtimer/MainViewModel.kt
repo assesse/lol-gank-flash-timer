@@ -42,6 +42,7 @@ import com.duorank.gankflashtimer.domain.ObjectiveState
 import com.duorank.gankflashtimer.domain.ObjectiveTeam
 import com.duorank.gankflashtimer.domain.ObjectiveTracker
 import com.duorank.gankflashtimer.domain.ParsedVoiceCommand
+import com.duorank.gankflashtimer.domain.RiotAccountProfiles
 import com.duorank.gankflashtimer.domain.RiotKeyExtractor
 import com.duorank.gankflashtimer.domain.SightedZone
 import com.duorank.gankflashtimer.domain.TeamSide
@@ -1614,6 +1615,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showVoiceBanner("🎙 ${alreadyCoolingRoles.distinct().joinToString(", ")} 이미 쿨타임 중", isError = false)
         }
         return appliedSummaries
+    }
+
+    fun selectRiotAccount(riotId: String) {
+        val norm = RiotAccountProfiles.normalize(riotId)
+        if (norm.isBlank()) return
+        val cur = _uiState.value.settings
+        val (accounts, active) = RiotAccountProfiles.addAccount(cur.riotAccounts, norm)
+        settingsStore.saveRiotAccounts(accounts, active ?: norm)
+        val reloaded = settingsStore.load()
+        _uiState.update { it.copy(settings = reloaded, isRiotKeyExpiredError = it.isRiotKeyExpiredError) }
+    }
+
+    fun addRiotAccount(rawRiotId: String): Boolean {
+        val cur = _uiState.value.settings
+        val (accounts, added) = RiotAccountProfiles.addAccount(cur.riotAccounts, rawRiotId)
+        if (added == null) return false
+        settingsStore.saveRiotAccounts(accounts, added)
+        val reloaded = settingsStore.load()
+        _uiState.update { it.copy(settings = reloaded) }
+        return true
+    }
+
+    fun removeRiotAccount(riotId: String) {
+        val cur = _uiState.value.settings
+        val (remaining, nextActive) = RiotAccountProfiles.removeAccount(cur.riotAccounts, riotId, cur.myRiotId)
+        settingsStore.saveRiotAccounts(remaining, nextActive)
+        val reloaded = settingsStore.load()
+        _uiState.update { it.copy(settings = reloaded) }
     }
 
     fun saveSettings(
