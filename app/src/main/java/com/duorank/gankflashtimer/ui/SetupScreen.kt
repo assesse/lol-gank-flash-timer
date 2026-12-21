@@ -49,6 +49,7 @@ import com.duorank.gankflashtimer.ChampionFilter
 import com.duorank.gankflashtimer.MainUiState
 import com.duorank.gankflashtimer.R
 import com.duorank.gankflashtimer.domain.Champion
+import com.duorank.gankflashtimer.domain.ChampionTierSorter
 import com.duorank.gankflashtimer.domain.CosmicSource
 import com.duorank.gankflashtimer.domain.EnemyRole
 import com.duorank.gankflashtimer.domain.FlashCalculator
@@ -71,7 +72,8 @@ fun SetupScreen(
     onOpenSettings: () -> Unit,
     onOpenRiotKeyRenewal: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
-    onToggleAutoDetectMatch: (Boolean) -> Unit
+    onToggleAutoDetectMatch: (Boolean) -> Unit,
+    onRefreshTierList: () -> Unit
 ) {
     var showRiotIdPrompt by remember { mutableStateOf(false) }
     var promptRiotId by remember(uiState.settings.myRiotId) { mutableStateOf(uiState.settings.myRiotId) }
@@ -626,6 +628,52 @@ fun SetupScreen(
                     fontSize = 12.sp,
                     color = HextechColors.TextSecondary
                 )
+            } else {
+                val tierLabel = when {
+                    uiState.isRefreshingTierList -> "LOL.PS 갱신"
+                    !uiState.tierSnapshot.isEmpty -> {
+                        val patch = uiState.tierSnapshot.patchVersion
+                        if (patch.isNotBlank()) "LOL.PS $patch" else "LOL.PS 티어순"
+                    }
+                    else -> "LOL.PS 재시도"
+                }
+                val isEmptyNoLoad = uiState.tierSnapshot.isEmpty && !uiState.isRefreshingTierList
+                Row(
+                    modifier = Modifier
+                        .clip(AppShapes.Chip)
+                        .background(HextechColors.SurfaceElevated)
+                        .border(
+                            width = 1.dp,
+                            color = when {
+                                uiState.isRefreshingTierList -> HextechColors.CosmicCyan.copy(alpha = 0.6f)
+                                isEmptyNoLoad -> HextechColors.WarningAmber.copy(alpha = 0.6f)
+                                else -> HextechColors.BorderSubtle
+                            },
+                            shape = AppShapes.Chip
+                        )
+                        .clickable(enabled = !uiState.isRefreshingTierList) { onRefreshTierList() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (uiState.isRefreshingTierList) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(10.dp),
+                            strokeWidth = 1.5.dp,
+                            color = HextechColors.CosmicCyan
+                        )
+                    }
+                    Text(
+                        text = tierLabel,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            uiState.isRefreshingTierList -> HextechColors.CosmicCyan
+                            isEmptyNoLoad -> HextechColors.WarningAmber
+                            else -> HextechColors.TextSecondary
+                        }
+                    )
+                }
             }
         }
 
@@ -642,6 +690,12 @@ fun SetupScreen(
             items(uiState.filteredChampions, key = { it.id }) { champ ->
                 val isSelected = selectedJungler?.id == champ.id
                 val profile = JungleDatabase.getProfile(champ)
+                val tierEntry = ChampionTierSorter.displayEntryFor(
+                    championKey = champ.key,
+                    jungleOnly = uiState.championFilter == ChampionFilter.JUNGLE_PICKS,
+                    searchQuery = uiState.searchQuery,
+                    snapshot = uiState.tierSnapshot
+                )
                 val dotColor = when (profile.archetype) {
                     JungleArchetype.CHEESE_LV2 -> HextechColors.DangerCrimson
                     JungleArchetype.EARLY_3CAMP -> HextechColors.WarningAmber
@@ -650,8 +704,7 @@ fun SetupScreen(
                     JungleArchetype.OFFMETA -> HextechColors.TextMuted
                 }
 
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                Box(
                     modifier = Modifier
                         .clip(AppShapes.Card)
                         .background(if (isSelected) HextechColors.HextechGold.copy(alpha = 0.16f) else HextechColors.SurfaceCard)
@@ -661,32 +714,79 @@ fun SetupScreen(
                             shape = AppShapes.Card
                         )
                         .clickable { onSelectEnemyJungler(champ) }
-                        .padding(vertical = 8.dp, horizontal = 4.dp)
                 ) {
-                    Box {
-                        ChampionAvatar(
-                            champion = champ,
-                            size = 52.dp,
-                            borderColor = if (isSelected) HextechColors.HextechGold else HextechColors.BorderSubtle
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(11.dp)
-                                .clip(CircleShape)
-                                .background(dotColor)
-                                .border(1.5.dp, HextechColors.SurfaceCard, CircleShape)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp, horizontal = 4.dp)
+                    ) {
+                        Box {
+                            ChampionAvatar(
+                                champion = champ,
+                                size = 52.dp,
+                                borderColor = if (isSelected) HextechColors.HextechGold else HextechColors.BorderSubtle
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(11.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                                    .border(1.5.dp, HextechColors.SurfaceCard, CircleShape)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Text(
+                            text = champ.nameKo,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) HextechColors.HextechGold else HextechColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(modifier = Modifier.height(5.dp))
-                    Text(
-                        text = champ.nameKo,
-                        fontSize = 11.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) HextechColors.HextechGold else HextechColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (tierEntry != null) {
+                        val badgeFg = when {
+                            tierEntry.isOp -> HextechColors.FlashGold
+                            tierEntry.tier == 1 -> HextechColors.CosmicCyan
+                            tierEntry.tier == 2 -> HextechColors.SafeEmerald
+                            tierEntry.tier == 3 -> HextechColors.TextPrimary
+                            else -> HextechColors.TextMuted
+                        }
+                        val badgeBg = when {
+                            tierEntry.isOp -> HextechColors.WarningBg
+                            tierEntry.tier == 1 -> HextechColors.CyanSurface
+                            tierEntry.tier == 2 -> HextechColors.SafeBg
+                            tierEntry.tier == 3 -> HextechColors.SurfaceElevated
+                            else -> HextechColors.SurfaceDark
+                        }
+                        val badgeBorder = when {
+                            tierEntry.isOp -> HextechColors.FlashGold
+                            tierEntry.tier == 1 -> HextechColors.CosmicCyan
+                            tierEntry.tier == 2 -> HextechColors.SafeEmerald
+                            tierEntry.tier == 3 -> HextechColors.BorderStrong
+                            else -> HextechColors.BorderSubtle
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(start = 4.dp, top = 4.dp)
+                                .clip(AppShapes.Chip)
+                                .background(badgeBg)
+                                .border(1.dp, badgeBorder.copy(alpha = 0.7f), AppShapes.Chip)
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = tierEntry.badgeLabel,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = badgeFg,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }

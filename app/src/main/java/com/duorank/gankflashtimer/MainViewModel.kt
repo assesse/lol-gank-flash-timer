@@ -16,6 +16,7 @@ import com.duorank.gankflashtimer.data.GeminiVisionClient
 import com.duorank.gankflashtimer.data.LoadingScanResult
 import com.duorank.gankflashtimer.data.LiveMatchProbeResult
 import com.duorank.gankflashtimer.data.LiveMatchResult
+import com.duorank.gankflashtimer.data.LolPsTierClient
 import com.duorank.gankflashtimer.data.RiotApiAuthException
 import com.duorank.gankflashtimer.data.RiotRateLimitException
 import com.duorank.gankflashtimer.data.RiotSpectatorClient
@@ -26,6 +27,8 @@ import com.duorank.gankflashtimer.data.VoiceRecordingStore
 import com.duorank.gankflashtimer.domain.AlertMode
 import com.duorank.gankflashtimer.domain.AppReleaseInfo
 import com.duorank.gankflashtimer.domain.Champion
+import com.duorank.gankflashtimer.domain.ChampionTierSnapshot
+import com.duorank.gankflashtimer.domain.ChampionTierSorter
 import com.duorank.gankflashtimer.domain.ClearMilestone
 import com.duorank.gankflashtimer.domain.CosmicSource
 import com.duorank.gankflashtimer.domain.EnemyRole
@@ -120,6 +123,10 @@ data class MainUiState(
     val isRiotKeyExpiredError: Boolean = false,
     val isAutoWatchActive: Boolean = false,
 
+    // LOL.PS live tier ranking cache
+    val tierSnapshot: ChampionTierSnapshot = ChampionTierSnapshot(),
+    val isRefreshingTierList: Boolean = false,
+
     // Voice Command & TTS Generation State
     val isVoiceListening: Boolean = false,
     val isVoiceSpeechActive: Boolean = false,
@@ -144,16 +151,12 @@ data class MainUiState(
         get() = enemies.firstOrNull { it.role == EnemyRole.JG }?.champion
 
     val filteredChampions: List<Champion>
-        get() {
-            val base = if (searchQuery.isNotBlank()) {
-                allChampions.filter { KoreanSearch.matches(it, searchQuery) }
-            } else if (championFilter == ChampionFilter.JUNGLE_PICKS) {
-                allChampions.filter { JungleDatabase.isRecommendedJungler(it) }
-            } else {
-                allChampions
-            }
-            return base
-        }
+        get() = ChampionTierSorter.filterAndSort(
+            allChampions = allChampions,
+            jungleOnly = championFilter == ChampionFilter.JUNGLE_PICKS,
+            searchQuery = searchQuery,
+            snapshot = tierSnapshot
+        )
 
     val shouldKeepScreenOn: Boolean
         get() = screen == AppScreen.IN_GAME ||
@@ -174,6 +177,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val geminiTtsClient = GeminiTtsClient()
     private val geminiAudioClient = GeminiAudioCommandClient()
     private val riotClient = RiotSpectatorClient()
+    private val lolPsTierClient = LolPsTierClient()
     private val appUpdateClient = AppUpdateClient()
     private val alertController = AlertController(application)
     private val voiceRecordingStore = VoiceRecordingStore(application)
@@ -219,16 +223,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         val loadedSettings = settingsStore.load()
+        val cachedTiers = settingsStore.loadTierSnapshot()
         val champs = runCatching { ChampionRepository.loadFromAssets(application) }.getOrDefault(emptyList())
         _uiState.update {
             it.copy(
                 allChampions = champs,
                 settings = loadedSettings,
-                ourTeamSide = loadedSettings.teamSide
+                ourTeamSide = loadedSettings.teamSide,
+                tierSnapshot = cachedTiers
             )
         }
         startTicker()
         refreshVoiceRecordings()
+        if (cachedTiers.isStale(System.currentTimeMillis())) {
+            refreshTierList(force = false)
+        }
         if (loadedSettings.geminiApiKey.isNotBlank()) {
             probeGeminiOnStartup(loadedSettings.geminiApiKey, loadedSettings.geminiModel)
         }
@@ -635,6 +644,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setChampionFilter(filter: ChampionFilter) {
         _uiState.update { it.copy(championFilter = filter) }
+    }
+
+    fun refreshTierList(force: Boolean = true) {
+        val cur = _uiState.value
+        if (cur.isRefreshingTierList) return
+        if (!force && !cur.tierSnapshot.isStale(System.currentTimeMillis())) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshingTierList = true) }
+            val result = lolPsTierClient.fetchTierSnapshot()
+            result.fold(
+                onSuccess = { snapshot ->
+                    settingsStore.saveTierSnapshot(snapshot)
+                    _uiState.update {
+                        it.copy(
+                            tierSnapshot = snapshot,
+                            isRefreshingTierList = false
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    runCatching { Log.w("GankTimer", "LOL.PS tier refresh failed: ${err.message}") }
+                    _uiState.update { it.copy(isRefreshingTierList = false) }
+                }
+            )
+        }
     }
 
     fun setTeamSide(side: TeamSide) {

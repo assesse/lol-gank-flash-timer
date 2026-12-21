@@ -2,6 +2,7 @@ package com.duorank.gankflashtimer.data
 
 import android.content.Context
 import com.duorank.gankflashtimer.domain.AlertMode
+import com.duorank.gankflashtimer.domain.ChampionTierSnapshot
 import com.duorank.gankflashtimer.domain.RiotAccountProfiles
 import com.duorank.gankflashtimer.domain.TeamSide
 import com.duorank.gankflashtimer.domain.VoiceSensitivity
@@ -143,6 +144,18 @@ class SettingsStore(context: Context) {
         prefs.edit().putBoolean(KEY_AUTO_DETECT_MATCH, enabled).apply()
     }
 
+    fun loadTierSnapshot(): ChampionTierSnapshot {
+        val raw = prefs.getString(KEY_LOLPS_TIER_SNAPSHOT_JSON, null).orEmpty()
+        if (raw.isBlank()) return ChampionTierSnapshot()
+        return runCatching {
+            gson.fromJson(raw, ChampionTierSnapshot::class.java) ?: ChampionTierSnapshot()
+        }.getOrDefault(ChampionTierSnapshot())
+    }
+
+    fun saveTierSnapshot(snapshot: ChampionTierSnapshot) {
+        prefs.edit().putString(KEY_LOLPS_TIER_SNAPSHOT_JSON, gson.toJson(snapshot)).apply()
+    }
+
     companion object {
         const val DEFAULT_RIOT_API_KEY = ""
 
@@ -159,5 +172,6 @@ class SettingsStore(context: Context) {
         private const val KEY_AUTO_SAVE_VOICE_CLIPS = "auto_save_voice_clips"
         private const val KEY_VOICE_SENSITIVITY = "voice_sensitivity"
         private const val KEY_AUTO_DETECT_MATCH = "auto_detect_match"
+        private const val KEY_LOLPS_TIER_SNAPSHOT_JSON = "lolps_tier_snapshot_json"
     }
 }

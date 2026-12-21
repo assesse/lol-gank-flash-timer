@@ -274,7 +274,8 @@ class MainActivity : ComponentActivity() {
                                 showRiotRenewal = true
                             },
                             onOpenUpdateDialog = viewModel::openUpdateDialog,
-                            onToggleAutoDetectMatch = viewModel::setAutoDetectMatch
+                            onToggleAutoDetectMatch = viewModel::setAutoDetectMatch,
+                            onRefreshTierList = { viewModel.refreshTierList(force = true) }
                         )
                     }
 
