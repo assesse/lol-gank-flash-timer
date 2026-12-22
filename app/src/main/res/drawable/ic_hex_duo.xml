@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Primary summoner (left) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="miter"
+        android:pathData="M9,4.5 L12,6.8 L12,9.8 L9,11.8 L6,9.8 L6,6.8 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="miter"
+        android:pathData="M2.5,19.5 L4.2,14.8 L9,13.4 L13.8,14.8 L15.5,19.5 Z" />
+    <!-- Duo partner (right, slightly offset) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="miter"
+        android:pathData="M16,5.8 L18.4,7.6 L18.4,10.1 L16,11.7 L13.6,10.1 L13.6,7.6 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="miter"
+        android:pathData="M14.5,14.0 L16,13.5 L19.9,14.9 L21.4,19.5 L17.3,19.5" />
+</vector>

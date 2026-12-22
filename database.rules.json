@@ -1,0 +1,54 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      ".read": false,
+      ".write": false,
+      "$roomCode": {
+        ".read": "auth != null && $roomCode.matches(/^[A-Z2-9]{6}$/)",
+        "meta": {
+          ".write": "auth != null && $roomCode.matches(/^[A-Z2-9]{6}$/) && (!data.exists() || data.child('hostUid').val() == auth.uid || root.child('rooms/' + $roomCode + '/members/' + auth.uid).exists())",
+          "hostUid": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 128"
+          },
+          "screen": {
+            ".validate": "newData.isString() && (newData.val() == 'SETUP' || newData.val() == 'IN_GAME')"
+          },
+          "ourTeamSide": {
+            ".validate": "newData.isString() && (newData.val() == 'BLUE' || newData.val() == 'RED')"
+          }
+        },
+        "members": {
+          "$uid": {
+            ".write": "auth != null && auth.uid == $uid && $roomCode.matches(/^[A-Z2-9]{6}$/) && (data.exists() || root.child('rooms/' + $roomCode + '/meta/hostUid').exists() || newData.child('role').val() == 'HOST')",
+            "role": {
+              ".validate": "newData.isString() && (newData.val() == 'HOST' || newData.val() == 'GUEST')"
+            },
+            "online": {
+              ".validate": "newData.isBoolean()"
+            },
+            "lastSeen": {
+              ".validate": "newData.isNumber()"
+            }
+          }
+        },
+        "clock": {
+          ".write": "auth != null && $roomCode.matches(/^[A-Z2-9]{6}$/) && (root.child('rooms/' + $roomCode + '/meta/hostUid').val() == auth.uid || root.child('rooms/' + $roomCode + '/members/' + auth.uid).exists())"
+        },
+        "enemies": {
+          ".write": "auth != null && $roomCode.matches(/^[A-Z2-9]{6}$/) && (root.child('rooms/' + $roomCode + '/meta/hostUid').val() == auth.uid || root.child('rooms/' + $roomCode + '/members/' + auth.uid).exists())"
+        },
+        "jungle": {
+          ".write": "auth != null && $roomCode.matches(/^[A-Z2-9]{6}$/) && (root.child('rooms/' + $roomCode + '/meta/hostUid').val() == auth.uid || root.child('rooms/' + $roomCode + '/members/' + auth.uid).exists())"
+        },
+        "objectives": {
+          ".write": "auth != null && $roomCode.matches(/^[A-Z2-9]{6}$/) && (root.child('rooms/' + $roomCode + '/meta/hostUid').val() == auth.uid || root.child('rooms/' + $roomCode + '/members/' + auth.uid).exists())"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}

@@ -51,6 +51,7 @@ import androidx.core.content.FileProvider
 import com.duorank.gankflashtimer.domain.AppUpdateVersion
 import com.duorank.gankflashtimer.domain.ObjectiveTeam
 import com.duorank.gankflashtimer.ui.AppShapes
+import com.duorank.gankflashtimer.ui.DuoRoomDialog
 import com.duorank.gankflashtimer.ui.GeminiAudioRecorder
 import com.duorank.gankflashtimer.ui.HextechColors
 import com.duorank.gankflashtimer.ui.HextechTheme
@@ -126,6 +127,7 @@ class MainActivity : ComponentActivity() {
                 val context = LocalContext.current
                 val view = LocalView.current
                 var showSettings by remember { mutableStateOf(false) }
+                var showDuoDialog by remember { mutableStateOf(false) }
                 var showRiotRenewal by remember { mutableStateOf(false) }
                 var reopenSettingsAfterRenewal by remember { mutableStateOf(false) }
                 var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
@@ -284,7 +286,8 @@ class MainActivity : ComponentActivity() {
                             onOpenUpdateDialog = viewModel::openUpdateDialog,
                             onToggleAutoDetectMatch = viewModel::setAutoDetectMatch,
                             onRefreshTierList = { viewModel.refreshTierList(force = true) },
-                            onUpdateLolPsConfig = viewModel::updateLolPsConfig
+                            onUpdateLolPsConfig = viewModel::updateLolPsConfig,
+                            onOpenDuoDialog = { showDuoDialog = true }
                         )
                     }
 
@@ -331,9 +334,22 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             },
-                            onCycleAlertMode = viewModel::cycleAlertMode
+                            onCycleAlertMode = viewModel::cycleAlertMode,
+                            onOpenDuoDialog = { showDuoDialog = true }
                         )
                     }
+                }
+
+                if (showDuoDialog && !showRiotRenewal) {
+                    DuoRoomDialog(
+                        duoState = uiState.duoState,
+                        lastRoomCode = uiState.settings.lastDuoRoomCode,
+                        onCreateRoom = viewModel::createDuoRoom,
+                        onJoinRoom = viewModel::joinDuoRoom,
+                        onLeaveRoom = viewModel::leaveDuoRoom,
+                        onClearError = viewModel::clearDuoError,
+                        onDismiss = { showDuoDialog = false }
+                    )
                 }
 
                 if (showSettings && !showRiotRenewal) {

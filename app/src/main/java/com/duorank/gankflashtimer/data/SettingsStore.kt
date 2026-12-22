@@ -26,7 +26,8 @@ data class AppSettings(
     val voiceSensitivity: VoiceSensitivity = VoiceSensitivity.BALANCED,
     val autoDetectMatch: Boolean = true,
     val lolPsTierId: Int = LolPsRankedTier.EMERALD_PLUS.tierId,
-    val lolPsVersionId: Int = 0
+    val lolPsVersionId: Int = 0,
+    val lastDuoRoomCode: String = ""
 )
 
 class SettingsStore(context: Context) {
@@ -70,7 +71,8 @@ class SettingsStore(context: Context) {
             voiceSensitivity = runCatching { VoiceSensitivity.valueOf(sensName) }.getOrDefault(VoiceSensitivity.BALANCED),
             autoDetectMatch = prefs.getBoolean(KEY_AUTO_DETECT_MATCH, true),
             lolPsTierId = prefs.getInt(KEY_LOLPS_TIER_ID, LolPsRankedTier.EMERALD_PLUS.tierId),
-            lolPsVersionId = prefs.getInt(KEY_LOLPS_VERSION_ID, 0)
+            lolPsVersionId = prefs.getInt(KEY_LOLPS_VERSION_ID, 0),
+            lastDuoRoomCode = prefs.getString(KEY_LAST_DUO_ROOM_CODE, "") ?: ""
         )
     }
 
@@ -168,6 +170,10 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_LOLPS_TIER_SNAPSHOT_JSON, gson.toJson(snapshot)).apply()
     }
 
+    fun saveLastDuoRoomCode(code: String) {
+        prefs.edit().putString(KEY_LAST_DUO_ROOM_CODE, code.trim().uppercase()).apply()
+    }
+
     companion object {
         const val DEFAULT_RIOT_API_KEY = ""
 
@@ -187,5 +193,6 @@ class SettingsStore(context: Context) {
         private const val KEY_LOLPS_TIER_ID = "lolps_tier_id"
         private const val KEY_LOLPS_VERSION_ID = "lolps_version_id"
         private const val KEY_LOLPS_TIER_SNAPSHOT_JSON = "lolps_tier_snapshot_json"
+        private const val KEY_LAST_DUO_ROOM_CODE = "last_duo_room_code"
     }
 }

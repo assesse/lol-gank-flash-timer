@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.duorank.gankflashtimer.data.AppSettings
 import com.duorank.gankflashtimer.data.AppUpdateClient
 import com.duorank.gankflashtimer.data.ChampionRepository
+import com.duorank.gankflashtimer.data.DuoSyncClient
 import com.duorank.gankflashtimer.data.GeminiAudioCommandClient
 import com.duorank.gankflashtimer.data.GeminiQuotaOrBillingException
 import com.duorank.gankflashtimer.data.GeminiTtsClient
@@ -32,6 +33,11 @@ import com.duorank.gankflashtimer.domain.ChampionTierSnapshot
 import com.duorank.gankflashtimer.domain.ChampionTierSorter
 import com.duorank.gankflashtimer.domain.ClearMilestone
 import com.duorank.gankflashtimer.domain.CosmicSource
+import com.duorank.gankflashtimer.domain.DuoConnectionState
+import com.duorank.gankflashtimer.domain.DuoMemberRole
+import com.duorank.gankflashtimer.domain.DuoRoomSnapshot
+import com.duorank.gankflashtimer.domain.DuoSyncPolicy
+import com.duorank.gankflashtimer.domain.DuoUiState
 import com.duorank.gankflashtimer.domain.EnemyRole
 import com.duorank.gankflashtimer.domain.EnemySlot
 import com.duorank.gankflashtimer.domain.EnemyStartSide
@@ -146,7 +152,10 @@ data class MainUiState(
     val isDownloadingUpdate: Boolean = false,
     val updateDownloadProgress: Int = 0,
     val updateStatusMessage: String? = null,
-    val readyToInstallApkPath: String? = null
+    val readyToInstallApkPath: String? = null,
+
+    // Firebase RTDB Duo Real-time Sync State
+    val duoState: DuoUiState = DuoUiState()
 ) {
     val enemyJungler: Champion?
         get() = enemies.firstOrNull { it.role == EnemyRole.JG }?.champion
@@ -190,6 +199,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val appUpdateClient = AppUpdateClient()
     private val alertController = AlertController(application)
     private val voiceRecordingStore = VoiceRecordingStore(application)
+    private val duoSyncClient = DuoSyncClient()
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -224,6 +234,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var isClockManuallyAdjusted: Boolean = false
     private var loadingClockSyncAttempts: Int = 0
     private var consecutiveNotFoundCount: Int = 0
+
+    // Duo real-time sync guard & LWW watermarks
+    private var isApplyingRemoteSync: Boolean = false
+    private var localMatchResetNonce: Long = 0L
+    private var lastRemoteResetNonce: Long = 0L
+    private var lastRemoteMetaAt: Long = 0L
+    private var lastRemoteClockAt: Long = 0L
+    private var lastRemoteJungleAt: Long = 0L
+    private var lastRemoteDragonAt: Long = 0L
+    private var lastRemoteBaronAt: Long = 0L
+    private var lastRemoteObjCountAt: Long = 0L
+    private val lastRemoteFlashAt = mutableMapOf<EnemyRole, Long>()
+    private val lastRemoteUltAt = mutableMapOf<EnemyRole, Long>()
+    private val lastRemoteConfigAt = mutableMapOf<EnemyRole, Long>()
 
     fun isTtsSpeaking(): Boolean = alertController.isTtsSpeaking
 
@@ -721,6 +745,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushMetaIfSynced()
+        if (_uiState.value.lastScanResult != null) {
+            pushAllEnemiesIfSynced()
+        }
     }
 
     fun swapScannedTeams() {
@@ -748,6 +776,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushEnemyConfigIfSynced(EnemyRole.JG)
     }
 
     fun assignChampionToSlot(role: EnemyRole, champion: Champion) {
@@ -765,6 +794,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushEnemyConfigIfSynced(role)
     }
 
     fun swapEnemyRoles(roleA: EnemyRole, roleB: EnemyRole) {
@@ -790,6 +820,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushAllEnemiesIfSynced()
     }
 
     fun setAppForeground(inForeground: Boolean) {
@@ -816,6 +847,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         announcedUltUpEventIds.clear()
         _uiState.update { it.copy(screen = AppScreen.IN_GAME) }
         restartAutoSyncLoop()
+        pushFullMatchStateIfSynced()
     }
 
     fun backToSetup() {
@@ -836,6 +868,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         restartAutoSyncLoop()
+        if (_uiState.value.duoState.myRole == DuoMemberRole.HOST) {
+            pushMetaIfSynced()
+        }
     }
 
     fun toggleGameClock() {
@@ -853,6 +888,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 st.copy(isGameClockRunning = true)
             }
         }
+        pushClockIfSynced()
     }
 
     fun adjustGameClock(deltaSec: Int) {
@@ -872,6 +908,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushClockIfSynced()
     }
 
     fun syncGameClockTo55() {
@@ -891,6 +928,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushClockIfSynced()
     }
 
     fun resetGameClock() {
@@ -915,6 +953,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushClockIfSynced()
+        pushJungleIfSynced()
+        pushObjectivesIfSynced(updateDragon = true, updateBaron = true, updateCounts = true)
     }
 
     fun setEnemyStartSide(side: EnemyStartSide) {
@@ -929,6 +970,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushJungleIfSynced()
     }
 
     fun reportSighted(zone: SightedZone) {
@@ -939,16 +981,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 sightedAtGameSec = st.gameTimeSec
             )
         }
+        pushJungleIfSynced()
     }
 
     fun triggerFlash(role: EnemyRole, castElapsedOverrideMs: Long? = null) {
         val now = SystemClock.elapsedRealtime()
         val effectiveCastMs = castElapsedOverrideMs?.coerceAtMost(now) ?: now
         val lateOffsetSec = ((now - effectiveCastMs) / 1000L).toInt().coerceAtLeast(0)
+        var reEnabledSpell = false
+        var startedClock = false
+        var firedFlash = false
         _uiState.update { st ->
             val slot = st.enemies.firstOrNull { it.role == role } ?: return@update st
             if (!slot.hasFlashSpell) {
                 // Re-enable Flash spell if user tapped NO FLASH slot
+                reEnabledSpell = true
                 val reEnabled = st.enemies.map {
                     if (it.role == role) it.copy(hasFlashSpell = true) else it
                 }
@@ -959,10 +1006,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Auto-start game clock if it was still sitting idle at 0:00
             val shouldStartClock = !st.isGameClockRunning && st.gameTimeSec == 0
             if (shouldStartClock) {
+                startedClock = true
                 gameClockBaseSec = lateOffsetSec
                 gameClockAnchorElapsedMs = now
             }
 
+            firedFlash = true
             val eventId = nextFlashEventId++
             val castGameSec = (st.gameTimeSec - lateOffsetSec).coerceAtLeast(0)
             val updated = st.enemies.map {
@@ -980,12 +1029,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isGameClockRunning = if (shouldStartClock) true else st.isGameClockRunning
             )
         }
+        if (reEnabledSpell) pushEnemyConfigIfSynced(role)
+        if (startedClock) pushClockIfSynced()
+        if (firedFlash) pushEnemyFlashIfSynced(role)
     }
 
     fun adjustFlashLate(role: EnemyRole, deltaSec: Int = -10) {
+        var adjusted = false
         _uiState.update { st ->
             val updated = st.enemies.map { slot ->
                 if (slot.role == role && slot.flashCastElapsedMs != null) {
+                    adjusted = true
                     val newElapsed = slot.flashCastElapsedMs + (deltaSec * 1000L)
                     val newGameSec = slot.flashCastGameSec?.let { (it + deltaSec).coerceAtLeast(0) }
                     slot.copy(
@@ -996,6 +1050,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             st.copy(enemies = updated)
         }
+        if (adjusted) pushEnemyFlashIfSynced(role)
     }
 
     fun cancelFlash(role: EnemyRole) {
@@ -1009,22 +1064,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             st.copy(enemies = updated)
         }
+        pushEnemyFlashIfSynced(role)
     }
 
     fun triggerUlt(role: EnemyRole, castElapsedOverrideMs: Long? = null) {
         val now = SystemClock.elapsedRealtime()
         val effectiveCastMs = castElapsedOverrideMs?.coerceAtMost(now) ?: now
         val lateOffsetSec = ((now - effectiveCastMs) / 1000L).toInt().coerceAtLeast(0)
+        var startedClock = false
+        var firedUlt = false
         _uiState.update { st ->
             val slot = st.enemies.firstOrNull { it.role == role } ?: return@update st
             if (slot.isUltOnCooldown) return@update st
 
             val shouldStartClock = !st.isGameClockRunning && st.gameTimeSec == 0
             if (shouldStartClock) {
+                startedClock = true
                 gameClockBaseSec = lateOffsetSec
                 gameClockAnchorElapsedMs = now
             }
 
+            firedUlt = true
             val eventId = nextUltEventId++
             val castGameSec = (st.gameTimeSec - lateOffsetSec).coerceAtLeast(0)
             val updated = st.enemies.map {
@@ -1042,12 +1102,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isGameClockRunning = if (shouldStartClock) true else st.isGameClockRunning
             )
         }
+        if (startedClock) pushClockIfSynced()
+        if (firedUlt) pushEnemyUltIfSynced(role)
     }
 
     fun adjustUltLate(role: EnemyRole, deltaSec: Int = -10) {
+        var adjusted = false
         _uiState.update { st ->
             val updated = st.enemies.map { slot ->
                 if (slot.role == role && slot.ultCastElapsedMs != null) {
+                    adjusted = true
                     val newElapsed = slot.ultCastElapsedMs + (deltaSec * 1000L)
                     val newGameSec = slot.ultCastGameSec?.let { (it + deltaSec).coerceAtLeast(0) }
                     slot.copy(
@@ -1058,6 +1122,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             st.copy(enemies = updated)
         }
+        if (adjusted) pushEnemyUltIfSynced(role)
     }
 
     fun cancelUlt(role: EnemyRole) {
@@ -1070,6 +1135,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             st.copy(enemies = updated)
         }
+        pushEnemyUltIfSynced(role)
     }
 
     fun recordDragonTaken(
@@ -1113,12 +1179,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushObjectivesIfSynced(updateDragon = true, updateBaron = false, updateCounts = true)
     }
 
     fun adjustDragonLate(deltaSec: Int = -10) {
+        var adjusted = false
         _uiState.update { st ->
             val obj = st.objectives
             val downMs = obj.dragonDownElapsedMs ?: return@update st
+            adjusted = true
             st.copy(
                 objectives = obj.copy(
                     dragonDownElapsedMs = downMs + (deltaSec * 1000L),
@@ -1126,6 +1195,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        if (adjusted) pushObjectivesIfSynced(updateDragon = true, updateBaron = false, updateCounts = false)
     }
 
     fun cancelDragonTimer() {
@@ -1139,6 +1209,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushObjectivesIfSynced(updateDragon = true, updateBaron = false, updateCounts = false)
     }
 
     fun cycleDragonCount(team: ObjectiveTeam) {
@@ -1155,6 +1226,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushObjectivesIfSynced(updateDragon = false, updateBaron = false, updateCounts = true)
     }
 
     fun recordBaronTaken(elapsedOverrideMs: Long? = null) {
@@ -1175,12 +1247,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushObjectivesIfSynced(updateDragon = false, updateBaron = true, updateCounts = false)
     }
 
     fun adjustBaronLate(deltaSec: Int = -10) {
+        var adjusted = false
         _uiState.update { st ->
             val obj = st.objectives
             val downMs = obj.baronDownElapsedMs ?: return@update st
+            adjusted = true
             st.copy(
                 objectives = obj.copy(
                     baronDownElapsedMs = downMs + (deltaSec * 1000L),
@@ -1188,6 +1263,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        if (adjusted) pushObjectivesIfSynced(updateDragon = false, updateBaron = true, updateCounts = false)
     }
 
     fun cancelBaronTimer() {
@@ -1201,6 +1277,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushObjectivesIfSynced(updateDragon = false, updateBaron = true, updateCounts = false)
     }
 
     fun cycleUltRank(role: EnemyRole) {
@@ -1221,6 +1298,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             st.copy(enemies = updated)
         }
         showVoiceBanner("궁 레벨 설정: ${role.spokenKo} $appliedLabel", isError = false)
+        pushEnemyConfigIfSynced(role)
     }
 
     fun toggleCosmicInsight(role: EnemyRole) {
@@ -1240,6 +1318,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             st.copy(enemies = updated)
         }
+        pushEnemyConfigIfSynced(role)
     }
 
     fun toggleLucidityBoots(role: EnemyRole) {
@@ -1251,6 +1330,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             st.copy(enemies = updated)
         }
+        pushEnemyConfigIfSynced(role)
     }
 
     fun toggleHasFlashSpell(role: EnemyRole) {
@@ -1267,6 +1347,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             st.copy(enemies = updated)
         }
+        pushEnemyConfigIfSynced(role)
+        pushEnemyFlashIfSynced(role)
     }
 
     fun cycleAlertMode() {
@@ -2060,6 +2142,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         )
                     }
+                    pushMetaIfSynced()
+                    pushAllEnemiesIfSynced()
 
                     // Tier 1 upgrade: Try Riot Spectator-V5 for 100% Cosmic Insight (8347) confirmation
                     val riotKey = st.settings.riotApiKey.trim()
@@ -2235,7 +2319,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoSyncJob = null
 
         val st = _uiState.value
+        val pausedForDuoHost = DuoSyncPolicy.shouldPauseLocalRiotPolling(st.duoState)
         val canWatch = isAppInForeground &&
+            !pausedForDuoHost &&
             st.settings.autoDetectMatch &&
             st.settings.riotApiKey.isNotBlank() &&
             st.settings.myRiotId.isNotBlank() &&
@@ -2467,6 +2553,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         alertController.triggerUiConfirm(_uiState.value.settings.alertMode)
         showVoiceBanner(banner, isError = false)
+        localMatchResetNonce++
+        pushFullMatchStateIfSynced()
     }
 
     private fun handleAutoGameEnded() {
@@ -2515,6 +2603,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         alertController.triggerUiConfirm(alertMode)
+        localMatchResetNonce++
+        pushFullMatchStateIfSynced()
     }
 
     private fun syncGameClockFromVoice(
@@ -2557,6 +2647,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushClockIfSynced()
         return true
     }
 
@@ -2630,6 +2721,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        pushMetaIfSynced()
+        pushAllEnemiesIfSynced()
+        if (shouldApplyClock) pushClockIfSynced()
     }
 
     private fun detectTeamSideFromRiotId(
@@ -2682,11 +2776,735 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // =========================================================================
+    // Firebase RTDB Real-time Duo Sync
+    // =========================================================================
+
+    fun clearDuoError() {
+        _uiState.update { it.copy(duoState = it.duoState.copy(errorMessage = null)) }
+    }
+
+    fun createDuoRoom() {
+        if (_uiState.value.duoState.connectionState == DuoConnectionState.CONNECTING) return
+        resetRemoteSyncWatermarks()
+        _uiState.update {
+            it.copy(
+                duoState = it.duoState.copy(
+                    connectionState = DuoConnectionState.CONNECTING,
+                    errorMessage = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            val st = _uiState.value
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val nowEpoch = System.currentTimeMillis()
+            val offset = duoSyncClient.currentServerTimeOffsetMs()
+            val clockAnchorServerMs = if (st.isGameClockRunning) {
+                DuoSyncPolicy.elapsedToServerMs(gameClockAnchorElapsedMs, nowElapsed, nowEpoch, offset)
+            } else 0L
+            val flashServerMap = st.enemies.associate { slot ->
+                slot.role to slot.flashCastElapsedMs?.let {
+                    DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+                }
+            }
+            val ultServerMap = st.enemies.associate { slot ->
+                slot.role to slot.ultCastElapsedMs?.let {
+                    DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+                }
+            }
+            val dragonServerMs = st.objectives.dragonDownElapsedMs?.let {
+                DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+            }
+            val baronServerMs = st.objectives.baronDownElapsedMs?.let {
+                DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+            }
+
+            val res = duoSyncClient.createRoom(
+                screen = st.screen.name,
+                ourTeamSide = st.ourTeamSide,
+                activeGameId = activeGameId ?: 0L,
+                matchResetNonce = localMatchResetNonce,
+                clockRunning = st.isGameClockRunning,
+                clockBaseSec = gameClockBaseSec,
+                clockAnchorServerMs = clockAnchorServerMs,
+                enemies = st.enemies,
+                enemyFlashServerMs = flashServerMap,
+                enemyUltServerMs = ultServerMap,
+                startSide = st.enemyStartSide,
+                sightedZone = st.sightedZone,
+                sightedAtGameSec = st.sightedAtGameSec,
+                objectives = st.objectives,
+                dragonDownServerMs = dragonServerMs,
+                baronDownServerMs = baronServerMs,
+                onSnapshot = ::applyRemoteRoomSnapshot,
+                onConnectionChanged = ::onDuoConnectionStateChanged
+            )
+            res.fold(
+                onSuccess = { (code, uid) ->
+                    settingsStore.saveLastDuoRoomCode(code)
+                    _uiState.update { cur ->
+                        cur.copy(
+                            settings = cur.settings.copy(lastDuoRoomCode = code),
+                            duoState = DuoUiState(
+                                connectionState = DuoConnectionState.CONNECTED,
+                                roomCode = code,
+                                myUid = uid,
+                                myRole = DuoMemberRole.HOST,
+                                hostUid = uid,
+                                isPartnerOnline = false,
+                                onlineMemberCount = 1,
+                                serverTimeOffsetMs = duoSyncClient.currentServerTimeOffsetMs(),
+                                errorMessage = null
+                            )
+                        )
+                    }
+                    showVoiceBanner("듀오 방 생성됨 · 코드 $code", isError = false)
+                    restartAutoSyncLoop()
+                },
+                onFailure = { err ->
+                    _uiState.update { cur ->
+                        cur.copy(
+                            duoState = cur.duoState.copy(
+                                connectionState = DuoConnectionState.ERROR,
+                                errorMessage = err.message ?: "듀오 방 생성에 실패했습니다."
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun joinDuoRoom(rawCode: String) {
+        if (_uiState.value.duoState.connectionState == DuoConnectionState.CONNECTING) return
+        val normalized = DuoSyncPolicy.normalizeRoomCode(rawCode)
+        if (!DuoSyncPolicy.isValidRoomCode(normalized)) {
+            _uiState.update {
+                it.copy(
+                    duoState = it.duoState.copy(
+                        connectionState = DuoConnectionState.ERROR,
+                        errorMessage = "6자리 방 코드를 정확히 입력해 주세요."
+                    )
+                )
+            }
+            return
+        }
+        resetRemoteSyncWatermarks()
+        _uiState.update {
+            it.copy(
+                duoState = it.duoState.copy(
+                    connectionState = DuoConnectionState.CONNECTING,
+                    errorMessage = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            val res = duoSyncClient.joinRoom(
+                rawCode = normalized,
+                onSnapshot = ::applyRemoteRoomSnapshot,
+                onConnectionChanged = ::onDuoConnectionStateChanged
+            )
+            res.fold(
+                onSuccess = { (code, uid, role) ->
+                    settingsStore.saveLastDuoRoomCode(code)
+                    _uiState.update { cur ->
+                        cur.copy(
+                            settings = cur.settings.copy(lastDuoRoomCode = code),
+                            duoState = DuoUiState(
+                                connectionState = DuoConnectionState.CONNECTED,
+                                roomCode = code,
+                                myUid = uid,
+                                myRole = role,
+                                hostUid = if (role == DuoMemberRole.HOST) uid else "",
+                                isPartnerOnline = false,
+                                onlineMemberCount = 1,
+                                serverTimeOffsetMs = duoSyncClient.currentServerTimeOffsetMs(),
+                                errorMessage = null
+                            )
+                        )
+                    }
+                    showVoiceBanner("듀오 방 연결됨 · $code", isError = false)
+                    restartAutoSyncLoop()
+                },
+                onFailure = { err ->
+                    _uiState.update { cur ->
+                        cur.copy(
+                            duoState = cur.duoState.copy(
+                                connectionState = DuoConnectionState.ERROR,
+                                errorMessage = err.message ?: "듀오 방 참여에 실패했습니다."
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun leaveDuoRoom() {
+        duoSyncClient.leaveRoom()
+        resetRemoteSyncWatermarks()
+        _uiState.update { it.copy(duoState = DuoUiState()) }
+        showVoiceBanner("듀오 방에서 나왔습니다", isError = false)
+        restartAutoSyncLoop()
+    }
+
+    private fun onDuoConnectionStateChanged(state: DuoConnectionState, offsetMs: Long) {
+        val prevPaused = DuoSyncPolicy.shouldPauseLocalRiotPolling(_uiState.value.duoState)
+        _uiState.update { cur ->
+            if (cur.duoState.roomCode.isBlank()) cur
+            else cur.copy(
+                duoState = cur.duoState.copy(
+                    connectionState = state,
+                    serverTimeOffsetMs = offsetMs
+                )
+            )
+        }
+        val nextPaused = DuoSyncPolicy.shouldPauseLocalRiotPolling(_uiState.value.duoState)
+        if (prevPaused != nextPaused) {
+            restartAutoSyncLoop()
+        }
+    }
+
+    private fun resetRemoteSyncWatermarks() {
+        lastRemoteResetNonce = 0L
+        lastRemoteMetaAt = 0L
+        lastRemoteClockAt = 0L
+        lastRemoteJungleAt = 0L
+        lastRemoteDragonAt = 0L
+        lastRemoteBaronAt = 0L
+        lastRemoteObjCountAt = 0L
+        lastRemoteFlashAt.clear()
+        lastRemoteUltAt.clear()
+        lastRemoteConfigAt.clear()
+    }
+
+    private fun applyRemoteRoomSnapshot(snapshot: DuoRoomSnapshot) {
+        val myUid = _uiState.value.duoState.myUid.ifBlank { duoSyncClient.currentUid().orEmpty() }
+        if (myUid.isBlank()) return
+
+        val prevDuo = _uiState.value.duoState
+        val prevPaused = DuoSyncPolicy.shouldPauseLocalRiotPolling(prevDuo)
+
+        val hostUid = snapshot.meta?.hostUid.orEmpty().ifBlank { prevDuo.hostUid }
+        val myRole = if (hostUid.isNotEmpty() && hostUid == myUid) DuoMemberRole.HOST else DuoMemberRole.GUEST
+        val onlineCount = snapshot.members.values.count { it.online }
+        val partnerOnline = snapshot.members.any { (uid, m) -> uid != myUid && m.online }
+        val offsetMs = duoSyncClient.currentServerTimeOffsetMs()
+
+        val updatedDuo = prevDuo.copy(
+            roomCode = snapshot.roomCode,
+            myUid = myUid,
+            myRole = myRole,
+            hostUid = hostUid,
+            isPartnerOnline = partnerOnline,
+            onlineMemberCount = onlineCount,
+            serverTimeOffsetMs = offsetMs
+        )
+
+        _uiState.update { it.copy(duoState = updatedDuo) }
+        if (prevPaused != DuoSyncPolicy.shouldPauseLocalRiotPolling(updatedDuo)) {
+            restartAutoSyncLoop()
+        }
+
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowEpoch = System.currentTimeMillis()
+        var pendingBanner: String? = null
+        var playConfirmTone = false
+
+        isApplyingRemoteSync = true
+        try {
+            val curBefore = _uiState.value
+
+            // 1. Meta & Screen transitions / Reset Nonce
+            snapshot.meta?.let { meta ->
+                val isSelfMeta = meta.updatedBy.isNotEmpty() && meta.updatedBy == myUid
+                val isNewerMeta = meta.updatedAt > lastRemoteMetaAt
+                if (!isSelfMeta && isNewerMeta) {
+                    lastRemoteMetaAt = meta.updatedAt
+                    val side = runCatching { TeamSide.valueOf(meta.ourTeamSide) }.getOrDefault(curBefore.ourTeamSide)
+                    val targetScreen = if (meta.screen == AppScreen.IN_GAME.name) AppScreen.IN_GAME else AppScreen.SETUP
+                    val didReset = meta.matchResetNonce > lastRemoteResetNonce
+                    if (didReset) {
+                        lastRemoteResetNonce = meta.matchResetNonce
+                        localMatchResetNonce = maxOf(localMatchResetNonce, meta.matchResetNonce)
+                        lastAlertLevel = GankAlertLevel.SAFE
+                        firedMilestones.clear()
+                        firedObjectiveBriefings.clear()
+                        announced30sEventIds.clear()
+                        announcedUpEventIds.clear()
+                        announcedUltUpEventIds.clear()
+                        hasClockAutoSynced = false
+                        isClockManuallyAdjusted = false
+                    }
+                    if (meta.activeGameId > 0L) {
+                        activeGameId = meta.activeGameId
+                    }
+                    val screenChanged = targetScreen != curBefore.screen
+                    if (screenChanged && targetScreen == AppScreen.IN_GAME) {
+                        lastAlertLevel = GankAlertLevel.SAFE
+                        firedMilestones.clear()
+                        firedObjectiveBriefings.clear()
+                        announced30sEventIds.clear()
+                        announcedUpEventIds.clear()
+                        announcedUltUpEventIds.clear()
+                        pendingBanner = "듀오 → 게임 화면 진입"
+                        playConfirmTone = true
+                    } else if (screenChanged && targetScreen == AppScreen.SETUP && myRole == DuoMemberRole.GUEST) {
+                        pendingBanner = if (didReset) "듀오 → 게임 종료 감지" else "듀오 → 대기 화면으로 이동"
+                    }
+                    _uiState.update { st ->
+                        st.copy(
+                            ourTeamSide = side,
+                            screen = if (myRole == DuoMemberRole.GUEST || targetScreen == AppScreen.IN_GAME) targetScreen else st.screen,
+                            scanStatusBanner = if (screenChanged && targetScreen == AppScreen.SETUP && didReset) {
+                                "듀오 방장 게임 종료 감지 · 대기 중"
+                            } else st.scanStatusBanner
+                        )
+                    }
+                } else if (meta.matchResetNonce > lastRemoteResetNonce) {
+                    lastRemoteResetNonce = meta.matchResetNonce
+                    localMatchResetNonce = maxOf(localMatchResetNonce, meta.matchResetNonce)
+                }
+            }
+
+            // 2. Clock sync
+            snapshot.clock?.let { clock ->
+                val decision = DuoSyncPolicy.resolveClockMerge(
+                    remote = clock,
+                    myUid = myUid,
+                    lastAppliedClockAt = lastRemoteClockAt,
+                    nowElapsedMs = nowElapsed,
+                    nowEpochMs = nowEpoch,
+                    serverTimeOffsetMs = offsetMs
+                )
+                if (clock.updatedAt > lastRemoteClockAt && clock.updatedBy != myUid) {
+                    lastRemoteClockAt = clock.updatedAt
+                }
+                if (decision.shouldApply) {
+                    gameClockBaseSec = decision.baseSec
+                    gameClockAnchorElapsedMs = decision.anchorElapsedMs
+                    _uiState.update { st ->
+                        st.copy(
+                            gameTimeSec = decision.currentGameSec,
+                            isGameClockRunning = decision.running,
+                            trackerState = JungleTrackerEngine.evaluate(
+                                champion = st.enemyJungler,
+                                ourTeamSide = st.ourTeamSide,
+                                startSide = st.enemyStartSide,
+                                gameTimeSec = decision.currentGameSec
+                            )
+                        )
+                    }
+                    if (pendingBanner == null && _uiState.value.screen == AppScreen.IN_GAME) {
+                        pendingBanner = decision.bannerMessage
+                    }
+                }
+            }
+
+            // 3. Enemies (config + Flash + Ult)
+            val currentState = _uiState.value
+            val champsById = currentState.allChampions.associateBy { it.id }
+            var enemiesMutated = false
+            val mergedEnemies = currentState.enemies.map { localSlot ->
+                val remote = snapshot.enemies[localSlot.role] ?: return@map localSlot
+                var nextSlot = localSlot
+
+                // Config merge (champion, riotId, flash spell, runes, boots, ultRank)
+                val prevConfigAt = lastRemoteConfigAt[localSlot.role] ?: 0L
+                if (remote.configUpdatedAt > prevConfigAt && remote.configUpdatedBy != myUid) {
+                    lastRemoteConfigAt[localSlot.role] = remote.configUpdatedAt
+                    val champ = remote.championId.takeIf { it.isNotBlank() }?.let { champsById[it] }
+                    val cosmicSource = runCatching { CosmicSource.valueOf(remote.cosmicSource) }
+                        .getOrDefault(CosmicSource.MANUAL_OFF)
+                    nextSlot = nextSlot.copy(
+                        champion = champ,
+                        riotId = remote.riotId.takeIf { it.isNotBlank() },
+                        hasFlashSpell = remote.hasFlashSpell,
+                        hasCosmicInsight = remote.hasCosmicInsight,
+                        cosmicSource = cosmicSource,
+                        hasUltimateHunter = remote.hasUltimateHunter,
+                        hasLucidityBoots = remote.hasLucidityBoots,
+                        ultRankOverride = remote.ultRankOverride
+                    )
+                    enemiesMutated = true
+                }
+
+                // Flash merge
+                val prevFlashAt = lastRemoteFlashAt[localSlot.role] ?: 0L
+                val flashDecision = DuoSyncPolicy.resolveFlashMerge(
+                    localSlot = nextSlot,
+                    remote = remote,
+                    myUid = myUid,
+                    lastAppliedFlashAt = prevFlashAt,
+                    nowElapsedMs = nowElapsed,
+                    nowEpochMs = nowEpoch,
+                    serverTimeOffsetMs = offsetMs
+                )
+                if (remote.flashUpdatedAt > prevFlashAt && remote.flashUpdatedBy != myUid) {
+                    lastRemoteFlashAt[localSlot.role] = remote.flashUpdatedAt
+                }
+                if (flashDecision.shouldApply) {
+                    if (flashDecision.castElapsedMs == null) {
+                        announced30sEventIds.remove(localSlot.role)
+                        announcedUpEventIds.remove(localSlot.role)
+                    }
+                    nextSlot = nextSlot.copy(
+                        flashCastElapsedMs = flashDecision.castElapsedMs,
+                        flashCastGameSec = flashDecision.castGameSec,
+                        flashEventId = flashDecision.eventId
+                    )
+                    enemiesMutated = true
+                    if (!flashDecision.suppressBanner && flashDecision.bannerMessage != null) {
+                        pendingBanner = flashDecision.bannerMessage
+                        if (flashDecision.shouldPlayConfirmTone) playConfirmTone = true
+                    }
+                }
+
+                // Ult merge
+                val prevUltAt = lastRemoteUltAt[localSlot.role] ?: 0L
+                val ultDecision = DuoSyncPolicy.resolveUltMerge(
+                    localSlot = nextSlot,
+                    remote = remote,
+                    myUid = myUid,
+                    lastAppliedUltAt = prevUltAt,
+                    currentGameTimeSec = _uiState.value.gameTimeSec,
+                    nowElapsedMs = nowElapsed,
+                    nowEpochMs = nowEpoch,
+                    serverTimeOffsetMs = offsetMs
+                )
+                if (remote.ultUpdatedAt > prevUltAt && remote.ultUpdatedBy != myUid) {
+                    lastRemoteUltAt[localSlot.role] = remote.ultUpdatedAt
+                }
+                if (ultDecision.shouldApply) {
+                    if (ultDecision.castElapsedMs == null) {
+                        announcedUltUpEventIds.remove(localSlot.role)
+                    }
+                    nextSlot = nextSlot.copy(
+                        ultCastElapsedMs = ultDecision.castElapsedMs,
+                        ultCastGameSec = ultDecision.castGameSec,
+                        ultEventId = ultDecision.eventId
+                    )
+                    enemiesMutated = true
+                    if (!ultDecision.suppressBanner && ultDecision.bannerMessage != null) {
+                        pendingBanner = ultDecision.bannerMessage
+                        if (ultDecision.shouldPlayConfirmTone) playConfirmTone = true
+                    }
+                }
+
+                nextSlot
+            }
+
+            if (enemiesMutated) {
+                _uiState.update { st ->
+                    st.copy(
+                        enemies = mergedEnemies,
+                        trackerState = JungleTrackerEngine.evaluate(
+                            champion = mergedEnemies.firstOrNull { it.role == EnemyRole.JG }?.champion,
+                            ourTeamSide = st.ourTeamSide,
+                            startSide = st.enemyStartSide,
+                            gameTimeSec = st.gameTimeSec
+                        )
+                    )
+                }
+            }
+
+            // 4. Jungle tracking
+            snapshot.jungle?.let { jg ->
+                if (jg.updatedAt > lastRemoteJungleAt && jg.updatedBy != myUid) {
+                    lastRemoteJungleAt = jg.updatedAt
+                    val side = runCatching { EnemyStartSide.valueOf(jg.enemyStartSide) }
+                        .getOrDefault(EnemyStartSide.UNKNOWN)
+                    val zone = runCatching { SightedZone.valueOf(jg.sightedZone) }
+                        .getOrDefault(SightedZone.NONE)
+                    _uiState.update { st ->
+                        st.copy(
+                            enemyStartSide = side,
+                            sightedZone = zone,
+                            sightedAtGameSec = jg.sightedAtGameSec,
+                            trackerState = JungleTrackerEngine.evaluate(
+                                champion = st.enemyJungler,
+                                ourTeamSide = st.ourTeamSide,
+                                startSide = side,
+                                gameTimeSec = st.gameTimeSec
+                            )
+                        )
+                    }
+                }
+            }
+
+            // 5. Objectives
+            snapshot.objectives?.let { obj ->
+                var nextObj = _uiState.value.objectives
+                var objChanged = false
+
+                if (obj.countUpdatedAt > lastRemoteObjCountAt && obj.countUpdatedBy != myUid) {
+                    lastRemoteObjCountAt = obj.countUpdatedAt
+                    nextObj = nextObj.copy(
+                        allyDragonCount = obj.allyDragonCount.coerceIn(0, 4),
+                        enemyDragonCount = obj.enemyDragonCount.coerceIn(0, 4),
+                        isElderPhase = obj.isElderPhase || obj.allyDragonCount >= 4 || obj.enemyDragonCount >= 4
+                    )
+                    objChanged = true
+                }
+                if (obj.dragonUpdatedAt > lastRemoteDragonAt && obj.dragonUpdatedBy != myUid) {
+                    lastRemoteDragonAt = obj.dragonUpdatedAt
+                    firedObjectiveBriefings.removeAll { it.startsWith("dragon:") }
+                    val elapsedMs = obj.dragonDownServerMs?.let {
+                        DuoSyncPolicy.serverToElapsedMs(it, nowElapsed, nowEpoch, offsetMs)
+                    }
+                    nextObj = nextObj.copy(
+                        allyDragonCount = obj.allyDragonCount.coerceIn(0, 4),
+                        enemyDragonCount = obj.enemyDragonCount.coerceIn(0, 4),
+                        isElderPhase = obj.isElderPhase || obj.allyDragonCount >= 4 || obj.enemyDragonCount >= 4,
+                        dragonDownElapsedMs = elapsedMs,
+                        dragonDownGameSec = obj.dragonDownGameSec,
+                        dragonEventId = obj.dragonEventId
+                    )
+                    objChanged = true
+                    if (elapsedMs != null) {
+                        pendingBanner = "듀오 → 용 타이머 동기화"
+                        playConfirmTone = true
+                    } else if (_uiState.value.objectives.isDragonOnRespawn) {
+                        pendingBanner = "듀오 → 용 타이머 취소"
+                    }
+                }
+                if (obj.baronUpdatedAt > lastRemoteBaronAt && obj.baronUpdatedBy != myUid) {
+                    lastRemoteBaronAt = obj.baronUpdatedAt
+                    firedObjectiveBriefings.removeAll { it.startsWith("baron:") }
+                    val elapsedMs = obj.baronDownServerMs?.let {
+                        DuoSyncPolicy.serverToElapsedMs(it, nowElapsed, nowEpoch, offsetMs)
+                    }
+                    nextObj = nextObj.copy(
+                        baronDownElapsedMs = elapsedMs,
+                        baronDownGameSec = obj.baronDownGameSec,
+                        baronEventId = obj.baronEventId
+                    )
+                    objChanged = true
+                    if (elapsedMs != null) {
+                        pendingBanner = "듀오 → 바론 타이머 동기화"
+                        playConfirmTone = true
+                    } else if (_uiState.value.objectives.isBaronOnRespawn) {
+                        pendingBanner = "듀오 → 바론 타이머 취소"
+                    }
+                }
+                if (objChanged) {
+                    _uiState.update { it.copy(objectives = nextObj) }
+                }
+            }
+        } finally {
+            isApplyingRemoteSync = false
+        }
+
+        if (playConfirmTone) {
+            alertController.triggerUiConfirm(_uiState.value.settings.alertMode)
+        }
+        if (pendingBanner != null) {
+            showVoiceBanner(pendingBanner, isError = false)
+        }
+    }
+
+    private fun pushMetaIfSynced() {
+        if (isApplyingRemoteSync) return
+        val st = _uiState.value
+        if (!st.duoState.isConnected || st.duoState.myUid.isBlank()) return
+        duoSyncClient.pushMeta(
+            screen = st.screen.name,
+            ourTeamSide = st.ourTeamSide,
+            activeGameId = activeGameId ?: 0L,
+            matchResetNonce = localMatchResetNonce,
+            updatedBy = st.duoState.myUid
+        )
+    }
+
+    private fun pushClockIfSynced() {
+        if (isApplyingRemoteSync) return
+        val st = _uiState.value
+        if (!st.duoState.isConnected || st.duoState.myUid.isBlank()) return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowEpoch = System.currentTimeMillis()
+        val offset = duoSyncClient.currentServerTimeOffsetMs()
+        val anchorServerMs = if (st.isGameClockRunning) {
+            DuoSyncPolicy.elapsedToServerMs(gameClockAnchorElapsedMs, nowElapsed, nowEpoch, offset)
+        } else 0L
+        duoSyncClient.pushClock(
+            running = st.isGameClockRunning,
+            baseSec = if (st.isGameClockRunning) gameClockBaseSec else st.gameTimeSec,
+            anchorServerMs = anchorServerMs,
+            updatedBy = st.duoState.myUid
+        )
+    }
+
+    private fun pushEnemyFlashIfSynced(role: EnemyRole) {
+        if (isApplyingRemoteSync) return
+        val st = _uiState.value
+        if (!st.duoState.isConnected || st.duoState.myUid.isBlank()) return
+        val slot = st.enemies.firstOrNull { it.role == role } ?: return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowEpoch = System.currentTimeMillis()
+        val offset = duoSyncClient.currentServerTimeOffsetMs()
+        val serverMs = slot.flashCastElapsedMs?.let {
+            DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+        }
+        duoSyncClient.pushEnemyFlash(
+            role = role,
+            castServerMs = serverMs,
+            castGameSec = slot.flashCastGameSec,
+            eventId = slot.flashEventId,
+            updatedBy = st.duoState.myUid
+        )
+    }
+
+    private fun pushEnemyUltIfSynced(role: EnemyRole) {
+        if (isApplyingRemoteSync) return
+        val st = _uiState.value
+        if (!st.duoState.isConnected || st.duoState.myUid.isBlank()) return
+        val slot = st.enemies.firstOrNull { it.role == role } ?: return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowEpoch = System.currentTimeMillis()
+        val offset = duoSyncClient.currentServerTimeOffsetMs()
+        val serverMs = slot.ultCastElapsedMs?.let {
+            DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+        }
+        duoSyncClient.pushEnemyUlt(
+            role = role,
+            castServerMs = serverMs,
+            castGameSec = slot.ultCastGameSec,
+            eventId = slot.ultEventId,
+            updatedBy = st.duoState.myUid
+        )
+    }
+
+    private fun pushEnemyConfigIfSynced(role: EnemyRole) {
+        if (isApplyingRemoteSync) return
+        val st = _uiState.value
+        if (!st.duoState.isConnected || st.duoState.myUid.isBlank()) return
+        val slot = st.enemies.firstOrNull { it.role == role } ?: return
+        duoSyncClient.pushEnemyConfig(
+            role = role,
+            slot = slot,
+            updatedBy = st.duoState.myUid
+        )
+    }
+
+    private fun pushAllEnemiesIfSynced() {
+        if (isApplyingRemoteSync) return
+        val st = _uiState.value
+        if (!st.duoState.isConnected || st.duoState.myUid.isBlank()) return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowEpoch = System.currentTimeMillis()
+        val offset = duoSyncClient.currentServerTimeOffsetMs()
+        val flashMap = st.enemies.associate { slot ->
+            slot.role to slot.flashCastElapsedMs?.let {
+                DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+            }
+        }
+        val ultMap = st.enemies.associate { slot ->
+            slot.role to slot.ultCastElapsedMs?.let {
+                DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+            }
+        }
+        duoSyncClient.pushAllEnemies(
+            enemies = st.enemies,
+            enemyFlashServerMs = flashMap,
+            enemyUltServerMs = ultMap,
+            updatedBy = st.duoState.myUid
+        )
+    }
+
+    private fun pushJungleIfSynced() {
+        if (isApplyingRemoteSync) return
+        val st = _uiState.value
+        if (!st.duoState.isConnected || st.duoState.myUid.isBlank()) return
+        duoSyncClient.pushJungle(
+            startSide = st.enemyStartSide,
+            sightedZone = st.sightedZone,
+            sightedAtGameSec = st.sightedAtGameSec,
+            updatedBy = st.duoState.myUid
+        )
+    }
+
+    private fun pushObjectivesIfSynced(
+        updateDragon: Boolean,
+        updateBaron: Boolean,
+        updateCounts: Boolean
+    ) {
+        if (isApplyingRemoteSync) return
+        val st = _uiState.value
+        if (!st.duoState.isConnected || st.duoState.myUid.isBlank()) return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowEpoch = System.currentTimeMillis()
+        val offset = duoSyncClient.currentServerTimeOffsetMs()
+        val dragonServerMs = st.objectives.dragonDownElapsedMs?.let {
+            DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+        }
+        val baronServerMs = st.objectives.baronDownElapsedMs?.let {
+            DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+        }
+        duoSyncClient.pushObjectives(
+            objectives = st.objectives,
+            dragonDownServerMs = dragonServerMs,
+            baronDownServerMs = baronServerMs,
+            updateDragon = updateDragon,
+            updateBaron = updateBaron,
+            updateCounts = updateCounts,
+            updatedBy = st.duoState.myUid
+        )
+    }
+
+    private fun pushFullMatchStateIfSynced() {
+        if (isApplyingRemoteSync) return
+        val st = _uiState.value
+        if (!st.duoState.isConnected || st.duoState.myUid.isBlank()) return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowEpoch = System.currentTimeMillis()
+        val offset = duoSyncClient.currentServerTimeOffsetMs()
+        val anchorServerMs = if (st.isGameClockRunning) {
+            DuoSyncPolicy.elapsedToServerMs(gameClockAnchorElapsedMs, nowElapsed, nowEpoch, offset)
+        } else 0L
+        val flashMap = st.enemies.associate { slot ->
+            slot.role to slot.flashCastElapsedMs?.let {
+                DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+            }
+        }
+        val ultMap = st.enemies.associate { slot ->
+            slot.role to slot.ultCastElapsedMs?.let {
+                DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+            }
+        }
+        val dragonServerMs = st.objectives.dragonDownElapsedMs?.let {
+            DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+        }
+        val baronServerMs = st.objectives.baronDownElapsedMs?.let {
+            DuoSyncPolicy.elapsedToServerMs(it, nowElapsed, nowEpoch, offset)
+        }
+        duoSyncClient.pushFullMatchState(
+            screen = st.screen.name,
+            ourTeamSide = st.ourTeamSide,
+            activeGameId = activeGameId ?: 0L,
+            matchResetNonce = localMatchResetNonce,
+            clockRunning = st.isGameClockRunning,
+            clockBaseSec = if (st.isGameClockRunning) gameClockBaseSec else st.gameTimeSec,
+            clockAnchorServerMs = anchorServerMs,
+            enemies = st.enemies,
+            enemyFlashServerMs = flashMap,
+            enemyUltServerMs = ultMap,
+            startSide = st.enemyStartSide,
+            sightedZone = st.sightedZone,
+            sightedAtGameSec = st.sightedAtGameSec,
+            objectives = st.objectives,
+            dragonDownServerMs = dragonServerMs,
+            baronDownServerMs = baronServerMs,
+            updatedBy = st.duoState.myUid
+        )
+    }
+
     override fun onCleared() {
         super.onCleared()
         tierRefreshJob?.cancel()
         autoSyncJob?.cancel()
         riotActivationJob?.cancel()
+        duoSyncClient.disconnect()
         alertController.release()
     }
 

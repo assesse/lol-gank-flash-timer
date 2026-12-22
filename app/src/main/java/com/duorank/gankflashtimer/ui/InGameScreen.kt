@@ -100,7 +100,8 @@ fun InGameScreen(
     onAssignChampion: (EnemyRole, Champion) -> Unit,
     onSwapRoles: (EnemyRole, EnemyRole) -> Unit,
     onToggleVoice: () -> Unit,
-    onCycleAlertMode: () -> Unit
+    onCycleAlertMode: () -> Unit,
+    onOpenDuoDialog: () -> Unit
 ) {
     val context = LocalContext.current
     var pickerTargetRole by remember { mutableStateOf<EnemyRole?>(null) }
@@ -397,6 +398,38 @@ fun InGameScreen(
                             )
                         }
                     }
+                    if (uiState.duoState.isConnected) {
+                        val duoColor = if (uiState.duoState.isPartnerOnline) {
+                            HextechColors.SafeEmerald
+                        } else {
+                            HextechColors.WarningAmber
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(AppShapes.Chip)
+                                .background(
+                                    if (uiState.duoState.isPartnerOnline) HextechColors.SafeBg else HextechColors.WarningBg
+                                )
+                                .border(1.dp, duoColor.copy(alpha = 0.65f), AppShapes.Chip)
+                                .clickable { onOpenDuoDialog() }
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(duoColor)
+                            )
+                            Text(
+                                text = "듀오",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = duoColor
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .clip(AppShapes.Chip)
@@ -485,6 +518,39 @@ fun InGameScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(4.dp))
+                        if (uiState.duoState.isConnected) {
+                            val duoColor = if (uiState.duoState.isPartnerOnline) {
+                                HextechColors.SafeEmerald
+                            } else {
+                                HextechColors.WarningAmber
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(AppShapes.Chip)
+                                    .background(
+                                        if (uiState.duoState.isPartnerOnline) HextechColors.SafeBg else HextechColors.WarningBg
+                                    )
+                                    .border(1.dp, duoColor.copy(alpha = 0.65f), AppShapes.Chip)
+                                    .clickable { onOpenDuoDialog() }
+                                    .padding(horizontal = 5.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(duoColor)
+                                )
+                                Text(
+                                    text = "듀오",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = duoColor
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(3.dp))
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(AppShapes.Chip)

@@ -90,7 +90,8 @@ fun SetupScreen(
     onOpenUpdateDialog: () -> Unit,
     onToggleAutoDetectMatch: (Boolean) -> Unit,
     onRefreshTierList: () -> Unit,
-    onUpdateLolPsConfig: (tierId: Int, versionId: Int) -> Unit
+    onUpdateLolPsConfig: (tierId: Int, versionId: Int) -> Unit,
+    onOpenDuoDialog: () -> Unit
 ) {
     var showRiotIdPrompt by remember { mutableStateOf(false) }
     var showLolPsConfigDialog by remember { mutableStateOf(false) }
@@ -123,6 +124,7 @@ fun SetupScreen(
         else -> HextechColors.WarningBg
     }
     val autoStatusText = when {
+        uiState.duoState.isGuestWithOnlineHost -> "듀오 방장(${uiState.duoState.roomCode}) 자동 감지 연동 중"
         !autoOn -> "자동 감지 꺼짐 · 수동 모드"
         uiState.isAutoWatchActive -> "자동 감지 켜짐 · 15초 간격 감시 중 (${uiState.settings.myRiotId})"
         uiState.isWaitingRiotActivation -> "자동 감지 켜짐 · Riot 키 반영 대기 중"
@@ -168,7 +170,7 @@ fun SetupScreen(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // Team side selector pill
                 Row(
@@ -190,6 +192,57 @@ fun SetupScreen(
                         activeColor = HextechColors.TeamRed,
                         onClick = { onSelectTeamSide(TeamSide.RED) }
                     )
+                }
+
+                val duoConnected = uiState.duoState.isConnected
+                val duoDotColor = when {
+                    !duoConnected -> HextechColors.TextMuted
+                    uiState.duoState.isPartnerOnline -> HextechColors.SafeEmerald
+                    else -> HextechColors.WarningAmber
+                }
+                Row(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(AppShapes.Control)
+                        .background(
+                            if (duoConnected && uiState.duoState.isPartnerOnline) {
+                                HextechColors.SafeBg
+                            } else {
+                                HextechColors.SurfaceElevated
+                            }
+                        )
+                        .border(
+                            1.dp,
+                            if (duoConnected) duoDotColor.copy(alpha = 0.65f) else HextechColors.BorderSubtle,
+                            AppShapes.Control
+                        )
+                        .clickable { onOpenDuoDialog() }
+                        .padding(horizontal = if (duoConnected) 8.dp else 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (duoConnected) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(duoDotColor)
+                        )
+                    }
+                    Icon(
+                        painter = painterResource(R.drawable.ic_hex_duo),
+                        contentDescription = "듀오 동기화",
+                        tint = if (duoConnected) duoDotColor else HextechColors.TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    if (duoConnected) {
+                        Text(
+                            text = uiState.duoState.roomCode.take(3),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = duoDotColor
+                        )
+                    }
                 }
 
                 Box(

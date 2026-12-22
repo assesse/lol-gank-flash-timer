@@ -10,3 +10,5 @@ keystore/
 *.keystore
 release/
 captures/
+app/google-services.json
+.firebase/
