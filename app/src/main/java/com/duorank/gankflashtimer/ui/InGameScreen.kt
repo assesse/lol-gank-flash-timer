@@ -924,7 +924,7 @@ private fun ObjectiveTimerBar(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -934,9 +934,12 @@ private fun ObjectiveTimerBar(
                     ) {
                         Text(
                             text = if (objectives.isElderPhase) "장로" else "드래곤",
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (objectives.isElderPhase) HextechColors.UltViolet else HextechColors.TextSecondary
+                            color = if (objectives.isElderPhase) HextechColors.UltViolet else HextechColors.TextSecondary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         val readyLabel = when {
                             dragonInitRem != null -> "-${FlashCalculator.formatMinSec(dragonInitRem)}"
@@ -945,9 +948,15 @@ private fun ObjectiveTimerBar(
                         }
                         Text(
                             text = readyLabel,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (dragonWardSoon || dragonUrgent) HextechColors.WarningAmber else HextechColors.TextMuted
+                            style = TextStyle(
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (dragonWardSoon || dragonUrgent) HextechColors.WarningAmber else HextechColors.TextMuted,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     Box(
@@ -1615,7 +1624,7 @@ private fun EnemyFlashCard(
         // Right: Full-Height Labeled Cosmic Insight (우통) & Lucidity Boots (쿨신) Pill Toggles
         Column(
             modifier = Modifier
-                .width(44.dp)
+                .width(46.dp)
                 .fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -1752,22 +1761,24 @@ private fun HastePillToggle(
                 fontSize = 9.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = if (active) HextechColors.TextPrimary else HextechColors.TextMuted,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false
             )
         }
         if (badge != null) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(1.dp)
+                    .align(Alignment.TopStart)
+                    .padding(1.5.dp)
                     .clip(CircleShape)
                     .background(badgeColor)
-                    .padding(horizontal = 3.dp),
+                    .padding(horizontal = 2.5.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = badge,
-                    fontSize = 7.sp,
+                    fontSize = 6.5.sp,
+                    lineHeight = 8.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = Color.Black
                 )

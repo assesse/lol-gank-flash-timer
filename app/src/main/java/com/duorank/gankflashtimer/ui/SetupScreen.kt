@@ -200,47 +200,38 @@ fun SetupScreen(
                     uiState.duoState.isPartnerOnline -> HextechColors.SafeEmerald
                     else -> HextechColors.WarningAmber
                 }
-                Row(
+                val duoBgColor = when {
+                    duoConnected && uiState.duoState.isPartnerOnline -> HextechColors.SafeBg
+                    duoConnected -> HextechColors.WarningBg
+                    else -> HextechColors.SurfaceElevated
+                }
+                Box(
                     modifier = Modifier
-                        .height(36.dp)
+                        .size(36.dp)
                         .clip(AppShapes.Control)
-                        .background(
-                            if (duoConnected && uiState.duoState.isPartnerOnline) {
-                                HextechColors.SafeBg
-                            } else {
-                                HextechColors.SurfaceElevated
-                            }
-                        )
+                        .background(duoBgColor)
                         .border(
                             1.dp,
                             if (duoConnected) duoDotColor.copy(alpha = 0.65f) else HextechColors.BorderSubtle,
                             AppShapes.Control
                         )
-                        .clickable { onOpenDuoDialog() }
-                        .padding(horizontal = if (duoConnected) 8.dp else 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .clickable { onOpenDuoDialog() },
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (duoConnected) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(duoDotColor)
-                        )
-                    }
                     Icon(
                         painter = painterResource(R.drawable.ic_hex_duo),
                         contentDescription = "듀오 동기화",
                         tint = if (duoConnected) duoDotColor else HextechColors.TextSecondary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                     if (duoConnected) {
-                        Text(
-                            text = uiState.duoState.roomCode.take(3),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = duoDotColor
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(duoDotColor)
                         )
                     }
                 }
